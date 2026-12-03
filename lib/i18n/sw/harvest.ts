@@ -185,6 +185,10 @@ export const harvest: Record<string, string> = {
   "Not assigned · set": "Haijapangwa · weka",
   "Edit destination": "Badilisha ilikopelekwa",
   "Where did this harvest go?": "Mavuno haya yalipelekwa wapi?",
+  "Monthly breakdown": "Mchanganuo wa kila mwezi",
+  "Kilos harvested each month and where they went.": "Kilo zilizovunwa kila mwezi na zilikopelekwa.",
+  "Harvests": "Mavuno",
+  "Total (kg)": "Jumla (kg)",
 
   /* Harvest logs: log and edit in place */
   "Click a row's Edit to change it in place.": "Bofya Badilisha kwenye mstari ili kuurekebisha hapo hapo.",
