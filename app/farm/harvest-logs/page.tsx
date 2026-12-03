@@ -167,6 +167,26 @@ export default function HarvestLogsPage() {
     },
     { EH: 0, ORG: 0, unassigned: 0, unassignedCount: 0 }
   );
+  /* Kilos per calendar month and where they went, newest month first. Follows the filters above. */
+  const monthlyTotals = useMemo(() => {
+    const byMonth = new Map<string, { total: number; EH: number; ORG: number; unassigned: number; count: number }>();
+    for (const log of filteredHarvestLogs) {
+      const month = log.harvest_date?.slice(0, 7);
+      if (!month) continue;
+      const row = byMonth.get(month) ?? { total: 0, EH: 0, ORG: 0, unassigned: 0, count: 0 };
+      const totals = splitTotals(log.quantity_kg, log.splits);
+      row.total += log.quantity_kg || 0;
+      row.EH += totals.EH;
+      row.ORG += totals.ORG;
+      row.unassigned += totals.unassigned;
+      row.count += 1;
+      byMonth.set(month, row);
+    }
+    return Array.from(byMonth, ([month, row]) => ({ month, ...row })).sort((a, b) => b.month.localeCompare(a.month));
+  }, [filteredHarvestLogs]);
+  const monthLabel = (month: string) =>
+    new Date(`${month}-01T00:00:00`).toLocaleDateString(lang === "sw" ? "sw-TZ" : "en-GB", { month: "long", year: "numeric" });
+
   const pctOfTotal = (n: number) => (totalQuantity > 0 ? Math.round((n / totalQuantity) * 100) : 0);
 
   function handleSplitsSaved(logId: string, splits: HarvestSplit[]) {
@@ -342,6 +362,60 @@ export default function HarvestLogsPage() {
                 {t("{n} harvests to sort", { n: destinationTotals.unassignedCount })}
               </p>
             </button>
+          </div>
+        )}
+
+        {/* Monthly breakdown */}
+        {monthlyTotals.length > 0 && totalQuantity > 0 && (
+          <div className="mb-6 rounded-lg border border-zinc-200 bg-white">
+            <div className="border-b border-zinc-200 px-6 py-4">
+              <h2 className="text-lg font-semibold">{t("Monthly breakdown")}</h2>
+              <p className="text-sm text-zinc-500">{t("Kilos harvested each month and where they went.")}</p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-zinc-50 text-left text-zinc-600">
+                  <tr>
+                    <th className="px-6 py-3 font-medium">{t("Month")}</th>
+                    <th className="px-6 py-3 text-right font-medium">{t("Harvests")}</th>
+                    <th className="px-6 py-3 text-right font-medium">{t("Total (kg)")}</th>
+                    <th className="px-6 py-3 text-right font-medium">
+                      <span className="inline-flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-sm bg-emerald-600" />{t("To EH (kg)")}</span>
+                    </th>
+                    <th className="px-6 py-3 text-right font-medium">
+                      <span className="inline-flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-sm bg-blue-600" />{t("To ORG (kg)")}</span>
+                    </th>
+                    <th className="px-6 py-3 text-right font-medium">
+                      <span className="inline-flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-sm bg-zinc-300" />{t("Not assigned (kg)")}</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-100">
+                  {monthlyTotals.map((row) => (
+                    <tr key={row.month}>
+                      <td className="px-6 py-3 font-medium text-zinc-900">{monthLabel(row.month)}</td>
+                      <td className="px-6 py-3 text-right tabular-nums">{row.count}</td>
+                      <td className="px-6 py-3 text-right font-semibold tabular-nums">{kg(row.total)}</td>
+                      <td className="px-6 py-3 text-right tabular-nums">{kg(row.EH)}</td>
+                      <td className="px-6 py-3 text-right tabular-nums">{kg(row.ORG)}</td>
+                      <td className={"px-6 py-3 text-right tabular-nums " + (row.unassigned > 0.0005 ? "text-amber-700" : "text-zinc-400")}>{kg(row.unassigned)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                {monthlyTotals.length > 1 && (
+                  <tfoot className="border-t-2 border-zinc-200 font-semibold">
+                    <tr>
+                      <td className="px-6 py-3">{t("Total")}</td>
+                      <td className="px-6 py-3 text-right tabular-nums">{filteredHarvestLogs.length}</td>
+                      <td className="px-6 py-3 text-right tabular-nums">{kg(totalQuantity)}</td>
+                      <td className="px-6 py-3 text-right tabular-nums">{kg(destinationTotals.EH)}</td>
+                      <td className="px-6 py-3 text-right tabular-nums">{kg(destinationTotals.ORG)}</td>
+                      <td className="px-6 py-3 text-right tabular-nums">{kg(destinationTotals.unassigned)}</td>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+            </div>
           </div>
         )}
 
