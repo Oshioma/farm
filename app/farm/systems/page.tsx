@@ -11,6 +11,8 @@ import { useFarmSelection } from "@/hooks/useFarmSelection";
 import { useFarmRole } from "@/hooks/useFarmRole";
 import { useT, useLanguage } from "@/lib/i18n";
 import { LanguageToggle } from "@/components/LanguageToggle";
+import { useFormDraft, discardDraft } from "@/hooks/useFormDraft";
+import { RichTextEditor, richTextHtml, richTextPlain, richTextClass } from "@/app/farm/components/RichTextEditor";
 
 function errMsg(err: unknown, fallback: string): string {
   if (err instanceof Error) return err.message;
@@ -61,6 +63,8 @@ function getPreviewUrl(url: string): string | null {
   return null;
 }
 
+const blankDocForm = { title: "", url: "", description: "", category: "crop_guide" };
+
 export default function SystemsPage() {
   const t = useT();
   const [lang, setLang] = useLanguage();
@@ -75,11 +79,12 @@ export default function SystemsPage() {
   const [search, setSearch] = useState("");
 
   const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState({ title: "", url: "", description: "", category: "crop_guide" });
+  /* Both forms keep a draft that survives a refresh: new documents per farm, edits per document. */
+  const [form, setForm, clearAddDraft] = useFormDraft(activeFarmId ? `systems-add:${activeFarmId}` : null, blankDocForm);
   const [saving, setSaving] = useState(false);
 
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editForm, setEditForm] = useState({ title: "", url: "", description: "", category: "crop_guide" });
+  const [editForm, setEditForm, clearEditDraft] = useFormDraft(editingId ? `systems-edit:${editingId}` : null, blankDocForm);
   const [savingEditId, setSavingEditId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
@@ -119,6 +124,11 @@ export default function SystemsPage() {
     })();
   }, []);
 
+  /* A new document typed before a refresh opens again with its draft. */
+  useEffect(() => {
+    if (!editingId && (form.title || form.description || form.url)) setShowForm(true);
+  }, [form.title, form.description, form.url, editingId]);
+
   useEffect(() => {
     if (!activeFarmId) return;
     setLoading(true);
@@ -143,7 +153,8 @@ export default function SystemsPage() {
       });
       if (err) throw err;
       setSuccess(t("Document added."));
-      setForm({ title: "", url: "", description: "", category: tab });
+      clearAddDraft();
+      setForm({ ...blankDocForm, category: tab });
       setShowForm(false);
       await loadDocs(activeFarmId);
       setTimeout(() => setSuccess(""), 3000);
@@ -167,6 +178,7 @@ export default function SystemsPage() {
       }).eq("id", id);
       if (err) throw err;
       setSuccess(t("Document updated."));
+      clearEditDraft();
       setEditingId(null);
       await loadDocs(activeFarmId);
       setTimeout(() => setSuccess(""), 3000);
@@ -203,8 +215,10 @@ export default function SystemsPage() {
   }
 
   function resetForm() {
+    if (editingId) discardDraft(`systems-edit:${editingId}`);
+    clearAddDraft();
     setEditingId(null);
-    setForm({ title: "", url: "", description: "", category: tab });
+    setForm({ ...blankDocForm, category: tab });
     setShowForm(false);
     setError("");
     setSuccess("");
@@ -225,7 +239,7 @@ export default function SystemsPage() {
     if ((d.category ?? "crop_guide") !== tab) return false;
     if (search.trim()) {
       const q = search.toLowerCase();
-      return d.title.toLowerCase().includes(q) || (d.description ?? "").toLowerCase().includes(q);
+      return d.title.toLowerCase().includes(q) || richTextPlain(d.description ?? "").toLowerCase().includes(q);
     }
     return true;
   });
@@ -375,13 +389,11 @@ export default function SystemsPage() {
               </div>
               <div>
                 <label className="mb-2 block text-sm font-medium">{t("Description / SOP Content")}</label>
-                <textarea
-                  className={`${inp} min-h-[120px]`}
-                  rows={8}
+                <RichTextEditor
+                  key={editingId ?? "new"}
                   value={editingId ? editForm.description : form.description}
-                  onChange={(e) => editingId ? setEditForm((p) => ({ ...p, description: e.target.value })) : setForm((p) => ({ ...p, description: e.target.value }))}
+                  onChange={(html) => editingId ? setEditForm((p) => ({ ...p, description: html })) : setForm((p) => ({ ...p, description: html }))}
                   placeholder={t("Write the SOP steps, instructions, or notes here… No Google Doc needed.")}
-                  style={{ resize: "vertical", lineHeight: 1.6 }}
                 />
                 <p className="mt-1 text-[11px] text-zinc-400">{t("Write your SOP directly here, or link a Google Doc below (or both).")}</p>
               </div>
@@ -450,17 +462,17 @@ export default function SystemsPage() {
                         isPreviewing || isExpanded ? "border-zinc-400" : "border-zinc-200"
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-4 p-5">
+                      <div className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
                         <div
-                          className="flex flex-1 items-center gap-3 min-w-0 cursor-pointer"
+                          className="flex flex-1 items-start gap-3 min-w-0 cursor-pointer"
                           onClick={() => {
                             if (hasDescription) toggleExpand(doc.id);
                             else if (hasGoogleDoc) setPreviewDoc(isPreviewing ? null : doc);
                           }}
                         >
-                          <FileText size={20} className="shrink-0 text-zinc-400" />
+                          <FileText size={20} className="mt-0.5 shrink-0 text-zinc-400" />
                           <div className="min-w-0">
-                            <h3 className="font-semibold truncate">
+                            <h3 className="font-semibold leading-snug break-words">
                               {doc.title}
                             </h3>
                             <p className="mt-0.5 text-xs text-zinc-400">
@@ -475,7 +487,7 @@ export default function SystemsPage() {
                             </p>
                           </div>
                         </div>
-                        <div className="flex shrink-0 items-center gap-2">
+                        <div className="flex shrink-0 flex-wrap items-center gap-2 pl-8 sm:pl-0">
                           {hasDescription && (
                             <button
                               onClick={() => toggleExpand(doc.id)}
@@ -522,10 +534,9 @@ export default function SystemsPage() {
                       {isExpanded && hasDescription && (
                         <div className="border-t border-zinc-100 bg-stone-50 p-5">
                           <div
-                            className="rounded-2xl bg-white border border-zinc-100 p-5 text-sm leading-relaxed whitespace-pre-wrap break-words"
-                          >
-                            {doc.description}
-                          </div>
+                            className={`rounded-2xl bg-white border border-zinc-100 p-5 text-sm leading-relaxed ${richTextClass}`}
+                            dangerouslySetInnerHTML={{ __html: richTextHtml(doc.description ?? "") }}
+                          />
                         </div>
                       )}
                     </div>
