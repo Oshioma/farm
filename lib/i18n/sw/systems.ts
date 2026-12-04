@@ -160,4 +160,18 @@ export const systems: Record<string, string> = {
   "Confirm password": "Thibitisha nenosiri",
   "Updating...": "Inasasisha...",
   "Update password": "Sasisha nenosiri",
+
+  /* SOP text editor toolbar */
+  "Bold": "Herufi nzito",
+  "Italic": "Herufi za mlalo",
+  "Underline": "Pigia mstari",
+  "Text size": "Ukubwa wa maandishi",
+  "Small": "Ndogo",
+  "Normal": "Kawaida",
+  "Large": "Kubwa",
+  "Huge": "Kubwa sana",
+  "Text colour": "Rangi ya maandishi",
+  "Bulleted list": "Orodha ya nukta",
+  "Numbered list": "Orodha ya namba",
+  "Clear formatting": "Ondoa mtindo",
 };
