@@ -213,4 +213,14 @@ export const planner: Record<string, string> = {
   "Sun": "Jpl",
   "{phase} — open day": "{phase} — fungua siku",
   "Open day": "Fungua siku",
+
+  /* Daily (repeating) tasks */
+  "Repeat every day": "Rudia kila siku",
+  "Shows on every day until you edit or delete it.": "Inaonekana kila siku hadi uibadilishe au uifute.",
+  "Changes apply from today on. Untick to stop it repeating.": "Mabadiliko yanaanza leo. Ondoa tiki ili isirudiwe tena.",
+  "It stops repeating; days already done stay.": "Itaacha kurudiwa; siku zilizokamilika zinabaki.",
+  "Starts on": "Inaanza",
+  "Daily": "Kila siku",
+  "Tick it off on the day": "Weka tiki siku yenyewe",
+  "Stop \"{title}\" repeating? It goes from today and the days ahead; days already done stay.": "Acha kurudia \"{title}\"? Itaondolewa leo na siku zijazo; siku zilizokamilika zinabaki.",
 };
