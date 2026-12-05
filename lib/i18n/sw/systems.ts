@@ -174,4 +174,15 @@ export const systems: Record<string, string> = {
   "Bulleted list": "Orodha ya nukta",
   "Numbered list": "Orodha ya namba",
   "Clear formatting": "Ondoa mtindo",
+
+  /* SOP categories */
+  "No category": "Bila kundi",
+  "Edit categories": "Badilisha makundi",
+  "SOP categories": "Makundi ya SOP",
+  "SOP category": "Kundi la SOP",
+  "New category, e.g. Livestock": "Kundi jipya, mf. Mifugo",
+  "That category already exists.": "Kundi hilo tayari lipo.",
+  "Delete \"{name}\"? Its {n} SOPs stay, without a category.": "Futa \"{name}\"? SOP zake {n} zitabaki, bila kundi.",
+  "Delete \"{name}\"?": "Futa \"{name}\"?",
+  "Deleting a category keeps its SOPs; they just move to No category.": "Kufuta kundi hakufuti SOP zake; zinahamia Bila kundi.",
 };
