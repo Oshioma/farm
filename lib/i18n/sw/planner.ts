@@ -223,4 +223,12 @@ export const planner: Record<string, string> = {
   "Daily": "Kila siku",
   "Tick it off on the day": "Weka tiki siku yenyewe",
   "Stop \"{title}\" repeating? It goes from today and the days ahead; days already done stay.": "Acha kurudia \"{title}\"? Itaondolewa leo na siku zijazo; siku zilizokamilika zinabaki.",
+
+  /* SOPs on planner tasks */
+  "No SOP": "Bila SOP",
+  "Remove SOP": "Ondoa SOP",
+  "Add another SOP": "Ongeza SOP nyingine",
+  "No SOPs yet. Add them on the Systems page.": "Hakuna SOP bado. Ziongeze kwenye ukurasa wa Mifumo.",
+  "This SOP has no written steps yet.": "SOP hii haina hatua zilizoandikwa bado.",
+  "Open Google Doc": "Fungua Google Doc",
 };

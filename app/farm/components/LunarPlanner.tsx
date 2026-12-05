@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabase, getCurrentUser } from "@/lib/supabase";
@@ -10,6 +10,7 @@ import { ExpandableText } from "@/app/farm/components/ExpandableText";
 import { LogHoursModal } from "@/app/farm/components/LogHoursModal";
 import { useT } from "@/lib/i18n";
 import { useFormDraft } from "@/hooks/useFormDraft";
+import { richTextHtml, richTextClass } from "@/app/farm/components/RichTextEditor";
 import {
   Moon,
   Sprout,
@@ -36,6 +37,9 @@ import {
   Bell,
   Sparkles,
   Repeat,
+  FileText,
+  ExternalLink,
+  X,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -93,6 +97,7 @@ interface LunarTask {
   assigned_to: string | null;
   carried_over_from: string | null;
   series_id: string | null;
+  sop_ids: string[] | null;
   /** A daily task's future day, drawn from its series; it is saved on the day itself. */
   preview?: boolean;
 }
@@ -107,7 +112,23 @@ interface LunarTaskSeries {
   assigned_to: string | null;
   start_date: string;
   active: boolean;
+  sop_ids: string[] | null;
 }
+
+/* An SOP from the farm's Systems page that a task can point at. */
+interface PlannerSop {
+  id: string;
+  title: string;
+  description: string | null;
+  url: string | null;
+  sop_category_id: string | null;
+}
+
+/* Lets the task cards, however deep, show SOP names and open one. */
+const SopContext = createContext<{ byId: Record<string, PlannerSop>; open: (id: string) => void }>({
+  byId: {},
+  open: () => {},
+});
 
 interface TaskForm {
   title: string;
@@ -121,6 +142,7 @@ interface TaskForm {
   reminder_status: string;
   assigned_to: string;
   repeat_daily: boolean;
+  sop_ids: string[];
 }
 
 const BLANK_TASK: TaskForm = {
@@ -135,11 +157,12 @@ const BLANK_TASK: TaskForm = {
   reminder_status: "pending",
   assigned_to: "",
   repeat_daily: false,
+  sop_ids: [],
 };
 
 const TASK_SELECT =
-  "id, lunar_day_id, date, title, category, crop_or_activity, notes, status, reminder_date, reminder_note, reminder_status, assigned_to, carried_over_from, series_id";
-const SERIES_SELECT = "id, title, category, crop_or_activity, notes, assigned_to, start_date, active";
+  "id, lunar_day_id, date, title, category, crop_or_activity, notes, status, reminder_date, reminder_note, reminder_status, assigned_to, carried_over_from, series_id, sop_ids";
+const SERIES_SELECT = "id, title, category, crop_or_activity, notes, assigned_to, start_date, active, sop_ids";
 const DAY_SELECT =
   "id, date, calculated_moon_phase, manual_moon_phase, moon_phase_override, notes";
 
@@ -212,6 +235,35 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
   const draftKey = taskModal ? (taskModal.seriesId ? `lunar-series:${taskModal.seriesId}` : taskModal.taskId ? `lunar-task:${taskModal.taskId}` : "lunar-task:new") : null;
   const [taskForm, setTaskForm, clearTaskDraft] = useFormDraft<TaskForm>(draftKey, BLANK_TASK);
   const [series, setSeries] = useState<LunarTaskSeries[]>([]);
+  const [sops, setSops] = useState<PlannerSop[]>([]);
+  const [sopCategories, setSopCategories] = useState<{ id: string; name: string }[]>([]);
+  const [openSopId, setOpenSopId] = useState<string | null>(null);
+  const sopById = useMemo(() => Object.fromEntries(sops.map((d) => [d.id, d])), [sops]);
+  const sopContext = useMemo(() => ({ byId: sopById, open: setOpenSopId }), [sopById]);
+
+  /* The farm's SOPs, for the task form's picker and the task cards. A personal
+     planner (no farm) has none. */
+  useEffect(() => {
+    if (!farmId) return;
+    let cancelled = false;
+    (async () => {
+      const [docRes, catRes] = await Promise.all([
+        supabase
+          .from("system_docs")
+          .select("id, title, description, url, sop_category_id")
+          .eq("farm_id", farmId)
+          .eq("category", "sop")
+          .order("title"),
+        supabase.from("sop_categories").select("id, name").eq("farm_id", farmId).order("sort_order").order("name"),
+      ]);
+      if (cancelled) return;
+      if (!docRes.error) setSops((docRes.data ?? []) as PlannerSop[]);
+      if (!catRes.error) setSopCategories(catRes.data ?? []);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [farmId]);
   const [savingTask, setSavingTask] = useState(false);
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const [busyReminderId, setBusyReminderId] = useState<string | null>(null);
@@ -418,6 +470,7 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
           assigned_to: s.assigned_to,
           carried_over_from: null,
           series_id: s.id,
+          sop_ids: s.sop_ids,
           preview: true,
         });
       }
@@ -555,6 +608,7 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
         reminder_status: task.reminder_status ?? "pending",
         assigned_to: s.assigned_to ?? "",
         repeat_daily: true,
+        sop_ids: s.sop_ids ?? [],
       });
       setTaskModal({ date: task.date, taskId: task.preview ? undefined : task.id, seriesId: s.id });
       return;
@@ -571,6 +625,7 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
       reminder_status: task.reminder_status ?? "pending",
       assigned_to: task.assigned_to ?? "",
       repeat_daily: false,
+      sop_ids: task.sop_ids ?? [],
     });
     setTaskModal({ date: task.date, taskId: task.id });
   }
@@ -619,6 +674,7 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
         reminder_note: taskForm.reminder_note.trim() || null,
         reminder_status: taskForm.reminder_date ? taskForm.reminder_status || "pending" : "pending",
         assigned_to: taskForm.assigned_to || null,
+        sop_ids: Array.from(new Set(taskForm.sop_ids.filter(Boolean))),
       };
       const today = toISODate(new Date());
       const seriesFields = {
@@ -627,6 +683,7 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
         crop_or_activity: payload.crop_or_activity,
         notes: payload.notes,
         assigned_to: payload.assigned_to,
+        sop_ids: payload.sop_ids,
       };
       if (taskModal.seriesId && taskForm.repeat_daily) {
         // Edit the daily task, and every copy from today on that is still open.
@@ -879,7 +936,10 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
   // -------------------------------------------------------------------------
   // Render
   // -------------------------------------------------------------------------
+  const openSop = openSopId ? sopById[openSopId] : null;
+
   return (
+    <SopContext.Provider value={sopContext}>
     <main className={embedded ? "" : "min-h-screen bg-stone-50 text-zinc-900"}>
       <div className={embedded ? "" : "mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8"}>
         {embedded ? null : (
@@ -1284,18 +1344,78 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
                     ))}
                   </select>
                 </div>
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-zinc-600">{t("Status")}</label>
-                  <select
-                    className="w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm outline-none focus:border-zinc-900"
-                    value={taskForm.status}
-                    onChange={(e) => setTaskForm((p) => ({ ...p, status: e.target.value }))}
-                  >
-                    <option value="planned">{t("Planned")}</option>
-                    <option value="done">{t("Done")}</option>
-                  </select>
-                </div>
               </div>
+              {/* SOPs to follow: one picker to start, more added one at a time. */}
+              {farmId && (
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-zinc-600">
+                    {t("SOP")} <span className="font-normal text-zinc-400">{t("(optional)")}</span>
+                  </label>
+                  {sops.length === 0 ? (
+                    <p className="rounded-xl border border-dashed border-zinc-200 px-3 py-2 text-xs text-zinc-400">
+                      {t("No SOPs yet. Add them on the Systems page.")}
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {(taskForm.sop_ids.length ? taskForm.sop_ids : [""]).map((sopId, index) => (
+                        <div key={index} className="flex items-center gap-2">
+                          <select
+                            className="min-w-0 flex-1 rounded-xl border border-zinc-300 px-3 py-2 text-sm outline-none focus:border-zinc-900"
+                            value={sopId}
+                            onChange={(e) =>
+                              setTaskForm((p) => {
+                                const next = p.sop_ids.length ? [...p.sop_ids] : [""];
+                                next[index] = e.target.value;
+                                return { ...p, sop_ids: next };
+                              })
+                            }
+                          >
+                            <option value="">{t("No SOP")}</option>
+                            {[
+                              ...sopCategories.map((c) => ({ key: c.id, name: c.name, docs: sops.filter((d) => d.sop_category_id === c.id) })),
+                              {
+                                key: "none",
+                                name: t("No category"),
+                                docs: sops.filter((d) => !d.sop_category_id || !sopCategories.some((c) => c.id === d.sop_category_id)),
+                              },
+                            ]
+                              .filter((g) => g.docs.length > 0)
+                              .map((g) => (
+                                <optgroup key={g.key} label={g.name}>
+                                  {g.docs.map((d) => (
+                                    <option key={d.id} value={d.id} disabled={d.id !== sopId && taskForm.sop_ids.includes(d.id)}>
+                                      {d.title}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              ))}
+                          </select>
+                          {taskForm.sop_ids.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setTaskForm((p) => ({ ...p, sop_ids: p.sop_ids.filter((_, i) => i !== index) }))}
+                              aria-label={t("Remove SOP")}
+                              className="shrink-0 rounded-lg p-2 text-zinc-400 transition hover:bg-zinc-100 hover:text-rose-600"
+                            >
+                              <X className="h-4 w-4" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                      {taskForm.sop_ids.length > 0 && taskForm.sop_ids.every(Boolean) && taskForm.sop_ids.length < sops.length && (
+                        <button
+                          type="button"
+                          onClick={() => setTaskForm((p) => ({ ...p, sop_ids: [...p.sop_ids, ""] }))}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          {t("Add another SOP")}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-zinc-600">
                   {t("Crop / activity")} <span className="font-normal text-zinc-400">{t("(optional)")}</span>
@@ -1416,7 +1536,57 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
           onClose={() => setHoursPromptTask(null)}
         />
       )}
+
+      {/* SOP opened from a task */}
+      {openSop && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center sm:px-4 sm:py-10"
+          onClick={() => setOpenSopId(null)}
+        >
+          <div
+            className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-t-3xl border border-zinc-200 bg-white shadow-xl sm:rounded-3xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-zinc-100 p-5">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">
+                  {sopCategories.find((c) => c.id === openSop.sop_category_id)?.name ?? t("SOP")}
+                </p>
+                <h2 className="mt-1 text-lg font-semibold leading-snug break-words">{openSop.title}</h2>
+              </div>
+              <button
+                onClick={() => setOpenSopId(null)}
+                aria-label={t("Close")}
+                className="shrink-0 rounded-xl border border-zinc-200 p-2 text-zinc-500 transition hover:bg-zinc-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="overflow-y-auto p-5">
+              {openSop.description ? (
+                <div
+                  className={`text-sm leading-relaxed ${richTextClass}`}
+                  dangerouslySetInnerHTML={{ __html: richTextHtml(openSop.description) }}
+                />
+              ) : (
+                <p className="text-sm text-zinc-400">{t("This SOP has no written steps yet.")}</p>
+              )}
+              {openSop.url && (
+                <a
+                  href={openSop.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 px-3 py-2 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100"
+                >
+                  {t("Open Google Doc")} <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </main>
+    </SopContext.Provider>
   );
 }
 
@@ -1498,6 +1668,7 @@ interface DayTaskListProps {
 function DayTaskList(props: DayTaskListProps) {
   const { tasks, busyTaskId, memberEmailMap, columns = 1, onEditTask, onToggleDone, onDeleteTask } = props;
   const t = useT();
+  const sopCtx = useContext(SopContext);
   /* A lunar task notification links here with ?task=<id>. */
   const focusTaskId = useFocusTarget("task", "lunar-task", true);
   const grid =
@@ -1597,6 +1768,25 @@ function DayTaskList(props: DayTaskListProps) {
                       </span>
                     )}
                   </div>
+                  {(task.sop_ids ?? []).some((id) => sopCtx.byId[id]) && (
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {(task.sop_ids ?? []).map((id) => {
+                        const sop = sopCtx.byId[id];
+                        if (!sop) return null; // deleted SOPs just drop off
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => sopCtx.open(id)}
+                            className="inline-flex max-w-full items-center gap-1 rounded-lg bg-white px-2 py-1 text-left text-[11px] font-medium text-emerald-800 ring-1 ring-emerald-200 transition hover:bg-emerald-50"
+                          >
+                            <FileText className="h-3 w-3 shrink-0" />
+                            <span className="break-words">{sop.title}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                   {task.notes && (
                     <ExpandableText text={task.notes} className="mt-1 text-[11px] leading-snug text-zinc-500" />
                   )}
