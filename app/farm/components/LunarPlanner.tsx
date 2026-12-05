@@ -9,6 +9,7 @@ import type { FarmMember } from "@/lib/farm";
 import { ExpandableText } from "@/app/farm/components/ExpandableText";
 import { LogHoursModal } from "@/app/farm/components/LogHoursModal";
 import { useT } from "@/lib/i18n";
+import { useFormDraft } from "@/hooks/useFormDraft";
 import {
   Moon,
   Sprout,
@@ -34,6 +35,7 @@ import {
   BookOpen,
   Bell,
   Sparkles,
+  Repeat,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -90,6 +92,21 @@ interface LunarTask {
   reminder_status: string | null;
   assigned_to: string | null;
   carried_over_from: string | null;
+  series_id: string | null;
+  /** A daily task's future day, drawn from its series; it is saved on the day itself. */
+  preview?: boolean;
+}
+
+/* A daily task: stored once, copied onto each day (see add_daily_task_copies). */
+interface LunarTaskSeries {
+  id: string;
+  title: string;
+  category: string | null;
+  crop_or_activity: string | null;
+  notes: string | null;
+  assigned_to: string | null;
+  start_date: string;
+  active: boolean;
 }
 
 interface TaskForm {
@@ -103,6 +120,7 @@ interface TaskForm {
   reminder_note: string;
   reminder_status: string;
   assigned_to: string;
+  repeat_daily: boolean;
 }
 
 const BLANK_TASK: TaskForm = {
@@ -116,10 +134,12 @@ const BLANK_TASK: TaskForm = {
   reminder_note: "",
   reminder_status: "pending",
   assigned_to: "",
+  repeat_daily: false,
 };
 
 const TASK_SELECT =
-  "id, lunar_day_id, date, title, category, crop_or_activity, notes, status, reminder_date, reminder_note, reminder_status, assigned_to, carried_over_from";
+  "id, lunar_day_id, date, title, category, crop_or_activity, notes, status, reminder_date, reminder_note, reminder_status, assigned_to, carried_over_from, series_id";
+const SERIES_SELECT = "id, title, category, crop_or_activity, notes, assigned_to, start_date, active";
 const DAY_SELECT =
   "id, date, calculated_moon_phase, manual_moon_phase, moon_phase_override, notes";
 
@@ -187,8 +207,11 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [savingNoteFor, setSavingNoteFor] = useState<string | null>(null);
 
-  const [taskModal, setTaskModal] = useState<{ date: string; taskId?: string } | null>(null);
-  const [taskForm, setTaskForm] = useState<TaskForm>(BLANK_TASK);
+  /* seriesId is set when editing a daily task; taskId is missing for a future day not saved yet. */
+  const [taskModal, setTaskModal] = useState<{ date: string; taskId?: string; seriesId?: string } | null>(null);
+  const draftKey = taskModal ? (taskModal.seriesId ? `lunar-series:${taskModal.seriesId}` : taskModal.taskId ? `lunar-task:${taskModal.taskId}` : "lunar-task:new") : null;
+  const [taskForm, setTaskForm, clearTaskDraft] = useFormDraft<TaskForm>(draftKey, BLANK_TASK);
+  const [series, setSeries] = useState<LunarTaskSeries[]>([]);
   const [savingTask, setSavingTask] = useState(false);
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const [busyReminderId, setBusyReminderId] = useState<string | null>(null);
@@ -232,7 +255,10 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
       .order("created_at", { ascending: true });
     taskQuery = farmId ? taskQuery.eq("farm_id", farmId) : taskQuery.eq("user_id", uid);
 
-    const [dayRes, taskRes] = await Promise.all([
+    let seriesQuery = supabase.from("lunar_task_series").select(SERIES_SELECT).eq("active", true);
+    seriesQuery = farmId ? seriesQuery.eq("farm_id", farmId) : seriesQuery.eq("user_id", uid).is("farm_id", null);
+
+    const [dayRes, taskRes, seriesRes] = await Promise.all([
       supabase
         .from("lunar_days")
         .select(DAY_SELECT)
@@ -240,9 +266,12 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
         .gte("date", start)
         .lte("date", end),
       taskQuery,
+      seriesQuery,
     ]);
     if (dayRes.error) throw dayRes.error;
     if (taskRes.error) throw taskRes.error;
+    if (seriesRes.error) throw seriesRes.error;
+    setSeries((seriesRes.data ?? []) as LunarTaskSeries[]);
     const dayMap: Record<string, LunarDay> = {};
     for (const d of (dayRes.data ?? []) as LunarDay[]) dayMap[d.date] = d;
     setDays(dayMap);
@@ -274,7 +303,9 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
       .from("lunar_tasks")
       .select("id, date, carried_over_from")
       .lt("date", today)
-      .neq("status", "done");
+      .neq("status", "done")
+      // A missed day of a daily task stays on its day; today has its own copy.
+      .is("series_id", null);
     query = farmId ? query.eq("farm_id", farmId) : query.eq("user_id", uid);
     const { data, error: e } = await query;
     if (e) throw e;
@@ -324,6 +355,9 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
         if (!rolledOverRef.current) {
           rolledOverRef.current = true;
           await rollOverdueTasks(userId);
+          // The cron job adds today's daily tasks after midnight; this covers
+          // the gap if it has not run yet. Quiet and safe to repeat.
+          await supabase.rpc("add_daily_task_copies", { p_date: toISODate(new Date()) });
         }
         await Promise.all([loadRange(userId, rangeStart, rangeEnd), loadReminders(userId)]);
       } catch (err) {
@@ -363,8 +397,33 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
   const tasksByDate = useMemo(() => {
     const map: Record<string, LunarTask[]> = {};
     for (const t of tasks) (map[t.date] ??= []).push(t);
+    /* Days ahead show each daily task as a preview until its copy is made on the day. */
+    for (const date of visibleDates) {
+      if (date <= todayISO) continue;
+      for (const s of series) {
+        if (s.start_date > date) continue;
+        if ((map[date] ?? []).some((t) => t.series_id === s.id)) continue;
+        (map[date] ??= []).push({
+          id: `preview:${s.id}:${date}`,
+          lunar_day_id: null,
+          date,
+          title: s.title,
+          category: s.category,
+          crop_or_activity: s.crop_or_activity,
+          notes: s.notes,
+          status: "planned",
+          reminder_date: null,
+          reminder_note: null,
+          reminder_status: "pending",
+          assigned_to: s.assigned_to,
+          carried_over_from: null,
+          series_id: s.id,
+          preview: true,
+        });
+      }
+    }
     return map;
-  }, [tasks]);
+  }, [tasks, series, visibleDates, todayISO]);
 
   const memberEmailMap = useMemo(() => {
     const map: Record<string, string> = {};
@@ -477,7 +536,29 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
     setTaskModal({ date: dateISO });
   }
 
+  const activeSeriesFor = (task: LunarTask) => (task.series_id ? series.find((s) => s.id === task.series_id) ?? null : null);
+
   function openEditTask(task: LunarTask) {
+    const s = activeSeriesFor(task);
+    if (s) {
+      // A daily task is edited as a whole: the change applies from today on.
+      setTaskForm({
+        ...BLANK_TASK,
+        title: s.title,
+        category: s.category ?? "Other",
+        crop_or_activity: s.crop_or_activity ?? "",
+        notes: s.notes ?? "",
+        status: task.status ?? "planned",
+        date: task.date,
+        reminder_date: task.reminder_date ?? "",
+        reminder_note: task.reminder_note ?? "",
+        reminder_status: task.reminder_status ?? "pending",
+        assigned_to: s.assigned_to ?? "",
+        repeat_daily: true,
+      });
+      setTaskModal({ date: task.date, taskId: task.preview ? undefined : task.id, seriesId: s.id });
+      return;
+    }
     setTaskForm({
       title: task.title,
       category: task.category ?? "Other",
@@ -489,8 +570,28 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
       reminder_note: task.reminder_note ?? "",
       reminder_status: task.reminder_status ?? "pending",
       assigned_to: task.assigned_to ?? "",
+      repeat_daily: false,
     });
     setTaskModal({ date: task.date, taskId: task.id });
+  }
+
+  function closeTaskModal() {
+    clearTaskDraft();
+    setTaskModal(null);
+  }
+
+  /* Stops a daily task: its open copies from today on go, finished days stay. */
+  async function stopSeries(seriesId: string) {
+    const today = toISODate(new Date());
+    const { error: e1 } = await supabase.from("lunar_task_series").update({ active: false }).eq("id", seriesId);
+    if (e1) throw e1;
+    const { error: e2 } = await supabase
+      .from("lunar_tasks")
+      .delete()
+      .eq("series_id", seriesId)
+      .gte("date", today)
+      .neq("status", "done");
+    if (e2) throw e2;
   }
 
   async function handleSaveTask() {
@@ -519,7 +620,83 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
         reminder_status: taskForm.reminder_date ? taskForm.reminder_status || "pending" : "pending",
         assigned_to: taskForm.assigned_to || null,
       };
-      if (taskModal.taskId) {
+      const today = toISODate(new Date());
+      const seriesFields = {
+        title: payload.title,
+        category: payload.category,
+        crop_or_activity: payload.crop_or_activity,
+        notes: payload.notes,
+        assigned_to: payload.assigned_to,
+      };
+      if (taskModal.seriesId && taskForm.repeat_daily) {
+        // Edit the daily task, and every copy from today on that is still open.
+        const { error: e1 } = await supabase.from("lunar_task_series").update(seriesFields).eq("id", taskModal.seriesId);
+        if (e1) throw e1;
+        const { error: e2 } = await supabase
+          .from("lunar_tasks")
+          .update(seriesFields)
+          .eq("series_id", taskModal.seriesId)
+          .gte("date", today)
+          .neq("status", "done");
+        if (e2) throw e2;
+        if (taskModal.taskId) {
+          const { error: e3 } = await supabase.from("lunar_tasks").update(payload).eq("id", taskModal.taskId);
+          if (e3) throw e3;
+        }
+      } else if (taskModal.seriesId) {
+        // "Repeat every day" was turned off: stop repeating, and keep this day
+        // as a one-off if it was already saved.
+        await stopSeries(taskModal.seriesId);
+        // Stopping removes open copies from today on; a past or finished day survives.
+        const { data: kept } = taskModal.taskId
+          ? await supabase.from("lunar_tasks").select("id").eq("id", taskModal.taskId).maybeSingle()
+          : { data: null };
+        if (kept) {
+          const { error: e } = await supabase.from("lunar_tasks").update(payload).eq("id", kept.id);
+          if (e) throw e;
+        } else {
+          const { error: e } = await supabase.from("lunar_tasks").insert({
+            ...payload,
+            user_id: userId,
+            farm_id: farmId ?? null,
+            lunar_day_id: await ensureDay(targetDate),
+            date: targetDate,
+          });
+          if (e) throw e;
+        }
+      } else if (taskForm.repeat_daily) {
+        // A new daily task (or an existing task made daily): starts on its
+        // date, never in the past. The first day is saved now, which also
+        // tells the farm about it; the rest are added quietly each day.
+        const start = targetDate < today ? today : targetDate;
+        const { data: created, error: e1 } = await supabase
+          .from("lunar_task_series")
+          .insert({ ...seriesFields, user_id: userId, farm_id: farmId ?? null, start_date: start })
+          .select("id")
+          .single();
+        if (e1) throw e1;
+        if (taskModal.taskId && taskModal.date === start) {
+          const { error: e2 } = await supabase
+            .from("lunar_tasks")
+            .update({ ...payload, series_id: created.id, carried_over_from: null })
+            .eq("id", taskModal.taskId);
+          if (e2) throw e2;
+        } else {
+          if (taskModal.taskId) {
+            const { error: e2 } = await supabase.from("lunar_tasks").delete().eq("id", taskModal.taskId);
+            if (e2) throw e2;
+          }
+          const { error: e3 } = await supabase.from("lunar_tasks").insert({
+            ...payload,
+            user_id: userId,
+            farm_id: farmId ?? null,
+            lunar_day_id: await ensureDay(start),
+            date: start,
+            series_id: created.id,
+          });
+          if (e3) throw e3;
+        }
+      } else if (taskModal.taskId) {
         // When the date is changed via the picker, re-home the task on the new
         // day and clear the roll-over hint — the user has deliberately
         // rescheduled it, so it's no longer "probably for" an earlier date.
@@ -548,7 +725,7 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
         if (e) throw e;
       }
       await refresh();
-      setTaskModal(null);
+      closeTaskModal();
     } catch (err) {
       setError(errMsg(err, "Failed to save task"));
     } finally {
@@ -574,6 +751,7 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
   }
 
   function handleToggleDone(task: LunarTask) {
+    if (task.preview) return; // ticked off on the day itself
     if (task.status === "done") {
       setTaskStatus(task, "planned");
     } else if (farmId) {
@@ -615,6 +793,25 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
   }
 
   async function handleDeleteTask(task: LunarTask) {
+    const s = activeSeriesFor(task);
+    if (s) {
+      if (!confirm(t("Stop \"{title}\" repeating? It goes from today and the days ahead; days already done stay.", { title: s.title }))) return;
+      try {
+        setBusyTaskId(task.id);
+        setError("");
+        await stopSeries(s.id);
+        if (!task.preview && task.date < toISODate(new Date()) && task.status !== "done") {
+          const { error: e } = await supabase.from("lunar_tasks").delete().eq("id", task.id);
+          if (e) throw e;
+        }
+        await refresh();
+      } catch (err) {
+        setError(errMsg(err, "Failed to delete task"));
+      } finally {
+        setBusyTaskId(null);
+      }
+      return;
+    }
     try {
       setBusyTaskId(task.id);
       setError("");
@@ -1043,15 +1240,35 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
                   placeholder={t("Plant root tubers: ginger, turmeric")}
                 />
               </div>
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-zinc-600">{t("Date")}</label>
+              <label className={`flex cursor-pointer items-start gap-3 rounded-2xl border px-3 py-2.5 text-sm transition ${taskForm.repeat_daily ? "border-emerald-300 bg-emerald-50" : "border-zinc-200 hover:bg-zinc-50"}`}>
                 <input
-                  type="date"
-                  className="w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm outline-none focus:border-zinc-900"
-                  value={taskForm.date}
-                  onChange={(e) => setTaskForm((p) => ({ ...p, date: e.target.value }))}
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={taskForm.repeat_daily}
+                  onChange={(e) => setTaskForm((p) => ({ ...p, repeat_daily: e.target.checked }))}
                 />
-              </div>
+                <span>
+                  <span className="flex items-center gap-1.5 font-medium text-zinc-800"><Repeat className="h-3.5 w-3.5" />{t("Repeat every day")}</span>
+                  <span className="block text-xs text-zinc-500">
+                    {taskModal.seriesId
+                      ? taskForm.repeat_daily
+                        ? t("Changes apply from today on. Untick to stop it repeating.")
+                        : t("It stops repeating; days already done stay.")
+                      : t("Shows on every day until you edit or delete it.")}
+                  </span>
+                </span>
+              </label>
+              {!taskModal.seriesId && (
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-zinc-600">{taskForm.repeat_daily ? t("Starts on") : t("Date")}</label>
+                  <input
+                    type="date"
+                    className="w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm outline-none focus:border-zinc-900"
+                    value={taskForm.date}
+                    onChange={(e) => setTaskForm((p) => ({ ...p, date: e.target.value }))}
+                  />
+                </div>
+              )}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1.5 block text-xs font-medium text-zinc-600">{t("Category")}</label>
@@ -1177,7 +1394,7 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
                 {savingTask ? t("Saving…") : t("Save task")}
               </button>
               <button
-                onClick={() => setTaskModal(null)}
+                onClick={closeTaskModal}
                 className="rounded-2xl border border-zinc-200 px-5 py-2.5 text-sm font-medium text-zinc-700 transition hover:bg-zinc-100"
               >
                 {t("Cancel")}
@@ -1301,6 +1518,7 @@ function DayTaskList(props: DayTaskListProps) {
             const Icon = CATEGORY_ICON[task.category ?? "Other"] ?? CircleDot;
             const done = task.status === "done";
             const busy = busyTaskId === task.id;
+            const preview = !!task.preview;
             return (
               <li
                 key={task.id}
@@ -1310,12 +1528,15 @@ function DayTaskList(props: DayTaskListProps) {
                     ? "border-emerald-400 bg-emerald-50/60 ring-2 ring-emerald-300"
                     : done
                       ? "border-emerald-100 bg-emerald-50/60"
-                      : "border-zinc-100 bg-zinc-50"
+                      : preview
+                        ? "border-dashed border-zinc-200 bg-white"
+                        : "border-zinc-100 bg-zinc-50"
                 }`}
               >
                 <button
                   onClick={() => onToggleDone(task)}
-                  disabled={busy}
+                  disabled={busy || preview}
+                  title={preview ? t("Tick it off on the day") : undefined}
                   aria-label={done ? t("Mark as not done") : t("Mark as done")}
                   className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition ${
                     done
@@ -1340,6 +1561,12 @@ function DayTaskList(props: DayTaskListProps) {
                     {task.category && (
                       <span className="rounded-full bg-white px-1.5 py-0.5 ring-1 ring-zinc-200">
                         {t(task.category)}
+                      </span>
+                    )}
+                    {task.series_id && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 text-emerald-700 ring-1 ring-emerald-100">
+                        <Repeat className="h-3 w-3" />
+                        {t("Daily")}
                       </span>
                     )}
                     {task.crop_or_activity && <span>· {task.crop_or_activity}</span>}
