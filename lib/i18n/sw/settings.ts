@@ -137,4 +137,9 @@ export const settings: Record<string, string> = {
   "First name": "Jina la kwanza",
   "e.g. Elena": "mf. Elena",
   "Name saved. Your farm now sees {name} on tasks.": "Jina limehifadhiwa. Shamba lako sasa linaona {name} kwenye kazi.",
+
+  /* Managers naming workers (Invite page) */
+  "No name yet": "Hakuna jina bado",
+  "Add name": "Ongeza jina",
+  "Edit name": "Badilisha jina",
 };

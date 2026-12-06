@@ -129,7 +129,44 @@ interface LunarTaskSeries {
   start_date: string;
   active: boolean;
   sop_ids: string[] | null;
+  repeat: RepeatKind;
 }
+
+type RepeatKind = "daily" | "weekly" | "monthly";
+
+const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/* Dates here are YYYY-MM-DD; read them as UTC so the weekday never shifts. */
+function isoParts(iso: string) {
+  const d = new Date(`${iso}T00:00:00Z`);
+  const lastDay = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  return { weekday: d.getUTCDay(), day: d.getUTCDate(), lastDay };
+}
+
+/* Whether a repeating task falls on a date. Mirrors task_repeats_on() in the database:
+   weekly keeps the start date's weekday, monthly its day of the month (a 31st lands
+   on the last day of shorter months). */
+function repeatsOn(repeat: RepeatKind, start: string, date: string): boolean {
+  if (date < start) return false;
+  if (repeat === "daily") return true;
+  const a = isoParts(start);
+  const b = isoParts(date);
+  if (repeat === "weekly") return a.weekday === b.weekday;
+  return b.day === Math.min(a.day, b.lastDay);
+}
+
+/* The first day on or after `from` that a repeating task falls on. */
+function firstRepeatOn(repeat: RepeatKind, start: string, from: string): string {
+  let d = new Date(`${(from > start ? from : start)}T00:00:00Z`);
+  for (let i = 0; i < 62; i++) {
+    const iso = d.toISOString().slice(0, 10);
+    if (repeatsOn(repeat, start, iso)) return iso;
+    d = new Date(d.getTime() + 86400000);
+  }
+  return from;
+}
+
+const REPEAT_LABELS: Record<RepeatKind, string> = { daily: "Daily", weekly: "Weekly", monthly: "Monthly" };
 
 /* An SOP from the farm's Systems page that a task can point at. */
 interface PlannerSop {
@@ -146,10 +183,13 @@ const SopContext = createContext<{
   open: (id: string) => void;
   /** Saves a day's new order after a drag; ids are the tasks shown, in their new order. */
   reorder: (shownIds: string[]) => void;
+  /** How each repeating task repeats, by series id. */
+  repeatOf: Record<string, RepeatKind>;
 }>({
   byId: {},
   open: () => {},
   reorder: () => {},
+  repeatOf: {},
 });
 
 interface TaskForm {
@@ -163,7 +203,8 @@ interface TaskForm {
   reminder_note: string;
   reminder_status: string;
   assigned_to: string;
-  repeat_daily: boolean;
+  /** "" means it happens once. */
+  repeat: "" | RepeatKind;
   sop_ids: string[];
 }
 
@@ -178,13 +219,13 @@ const BLANK_TASK: TaskForm = {
   reminder_note: "",
   reminder_status: "pending",
   assigned_to: "",
-  repeat_daily: false,
+  repeat: "",
   sop_ids: [],
 };
 
 const TASK_SELECT =
   "id, lunar_day_id, date, title, category, crop_or_activity, notes, status, reminder_date, reminder_note, reminder_status, assigned_to, carried_over_from, series_id, sop_ids, sort_order";
-const SERIES_SELECT = "id, title, category, crop_or_activity, notes, assigned_to, start_date, active, sop_ids";
+const SERIES_SELECT = "id, title, category, crop_or_activity, notes, assigned_to, start_date, active, sop_ids, repeat";
 const DAY_SELECT =
   "id, date, calculated_moon_phase, manual_moon_phase, moon_phase_override, notes";
 
@@ -263,7 +304,15 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
   const sopById = useMemo(() => Object.fromEntries(sops.map((d) => [d.id, d])), [sops]);
   /* The task lists sit deep in the tree; they reach the planner's reorder through context. */
   const reorderRef = useRef<(ids: string[]) => void>(() => {});
-  const sopContext = useMemo(() => ({ byId: sopById, open: setOpenSopId, reorder: (ids: string[]) => reorderRef.current(ids) }), [sopById]);
+  const sopContext = useMemo(
+    () => ({
+      byId: sopById,
+      open: setOpenSopId,
+      reorder: (ids: string[]) => reorderRef.current(ids),
+      repeatOf: Object.fromEntries(series.map((s) => [s.id, s.repeat])) as Record<string, RepeatKind>,
+    }),
+    [sopById, series]
+  );
 
   /* The farm's SOPs, for the task form's picker and the task cards. A personal
      planner (no farm) has none. */
@@ -474,11 +523,11 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
   const tasksByDate = useMemo(() => {
     const map: Record<string, LunarTask[]> = {};
     for (const t of tasks) (map[t.date] ??= []).push(t);
-    /* Days ahead show each daily task as a preview until its copy is made on the day. */
+    /* Days ahead show each repeating task as a preview until its copy is made on the day. */
     for (const date of visibleDates) {
       if (date <= todayISO) continue;
       for (const s of series) {
-        if (s.start_date > date) continue;
+        if (!repeatsOn(s.repeat, s.start_date, date)) continue;
         if ((map[date] ?? []).some((t) => t.series_id === s.id)) continue;
         (map[date] ??= []).push({
           id: `preview:${s.id}:${date}`,
@@ -675,7 +724,7 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
         reminder_note: task.reminder_note ?? "",
         reminder_status: task.reminder_status ?? "pending",
         assigned_to: s.assigned_to ?? "",
-        repeat_daily: true,
+        repeat: s.repeat,
         sop_ids: s.sop_ids ?? [],
       });
       setTaskModal({ date: task.date, taskId: task.preview ? undefined : task.id, seriesId: s.id });
@@ -692,7 +741,7 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
       reminder_note: task.reminder_note ?? "",
       reminder_status: task.reminder_status ?? "pending",
       assigned_to: task.assigned_to ?? "",
-      repeat_daily: false,
+      repeat: "",
       sop_ids: task.sop_ids ?? [],
     });
     setTaskModal({ date: task.date, taskId: task.id });
@@ -753,10 +802,35 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
         assigned_to: payload.assigned_to,
         sop_ids: payload.sop_ids,
       };
-      if (taskModal.seriesId && taskForm.repeat_daily) {
-        // Edit the daily task, and every copy from today on that is still open.
-        const { error: e1 } = await supabase.from("lunar_task_series").update(seriesFields).eq("id", taskModal.seriesId);
+      if (taskModal.seriesId && taskForm.repeat) {
+        // Edit the repeating task, and every copy from today on that is still open.
+        const current = series.find((s) => s.id === taskModal.seriesId);
+        const repeat = taskForm.repeat;
+        const repeatChanged = !!current && current.repeat !== repeat;
+        // A new weekly or monthly rhythm follows the day the task was opened on.
+        const start =
+          repeatChanged && repeat !== "daily" ? taskModal.date : current?.start_date ?? today;
+        const { error: e1 } = await supabase
+          .from("lunar_task_series")
+          .update({ ...seriesFields, repeat, start_date: start })
+          .eq("id", taskModal.seriesId);
         if (e1) throw e1;
+        if (repeatChanged) {
+          // Open copies on days it no longer falls on go; today's copy is added if due.
+          const { data: open, error: eo } = await supabase
+            .from("lunar_tasks")
+            .select("id, date")
+            .eq("series_id", taskModal.seriesId)
+            .gte("date", today)
+            .neq("status", "done");
+          if (eo) throw eo;
+          const stale = (open ?? []).filter((c) => !repeatsOn(repeat, start, c.date)).map((c) => c.id);
+          if (stale.length) {
+            const { error: ed } = await supabase.from("lunar_tasks").delete().in("id", stale);
+            if (ed) throw ed;
+          }
+          await supabase.rpc("add_daily_task_copies", { p_date: today });
+        }
         const { error: e2 } = await supabase
           .from("lunar_tasks")
           .update(seriesFields)
@@ -769,7 +843,7 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
           if (e3) throw e3;
         }
       } else if (taskModal.seriesId) {
-        // "Repeat every day" was turned off: stop repeating, and keep this day
+        // Repeating was turned off: stop repeating, and keep this day
         // as a one-off if it was already saved.
         await stopSeries(taskModal.seriesId);
         // Stopping removes open copies from today on; a past or finished day survives.
@@ -789,18 +863,21 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
           });
           if (e) throw e;
         }
-      } else if (taskForm.repeat_daily) {
-        // A new daily task (or an existing task made daily): starts on its
-        // date, never in the past. The first day is saved now, which also
-        // tells the farm about it; the rest are added quietly each day.
-        const start = targetDate < today ? today : targetDate;
+      } else if (taskForm.repeat) {
+        // A new repeating task (or an existing task made repeating). Daily starts
+        // on its date, never in the past; weekly and monthly keep the chosen
+        // date's weekday or day of the month. The first day from today is saved
+        // now, which also tells the farm about it; the rest are added quietly.
+        const repeat = taskForm.repeat;
+        const start = repeat === "daily" && targetDate < today ? today : targetDate;
+        const first = firstRepeatOn(repeat, start, today);
         const { data: created, error: e1 } = await supabase
           .from("lunar_task_series")
-          .insert({ ...seriesFields, user_id: userId, farm_id: farmId ?? null, start_date: start })
+          .insert({ ...seriesFields, repeat, user_id: userId, farm_id: farmId ?? null, start_date: start })
           .select("id")
           .single();
         if (e1) throw e1;
-        if (taskModal.taskId && taskModal.date === start) {
+        if (taskModal.taskId && taskModal.date === first) {
           const { error: e2 } = await supabase
             .from("lunar_tasks")
             .update({ ...payload, series_id: created.id, carried_over_from: null })
@@ -815,8 +892,8 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
             ...payload,
             user_id: userId,
             farm_id: farmId ?? null,
-            lunar_day_id: await ensureDay(start),
-            date: start,
+            lunar_day_id: await ensureDay(first),
+            date: first,
             series_id: created.id,
           });
           if (e3) throw e3;
@@ -1394,27 +1471,46 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
                   placeholder={t("Plant root tubers: ginger, turmeric")}
                 />
               </div>
-              <label className={`flex cursor-pointer items-start gap-3 rounded-2xl border px-3 py-2.5 text-sm transition ${taskForm.repeat_daily ? "border-emerald-300 bg-emerald-50" : "border-zinc-200 hover:bg-zinc-50"}`}>
-                <input
-                  type="checkbox"
-                  className="mt-0.5"
-                  checked={taskForm.repeat_daily}
-                  onChange={(e) => setTaskForm((p) => ({ ...p, repeat_daily: e.target.checked }))}
-                />
-                <span>
-                  <span className="flex items-center gap-1.5 font-medium text-zinc-800"><Repeat className="h-3.5 w-3.5" />{t("Repeat every day")}</span>
-                  <span className="block text-xs text-zinc-500">
-                    {taskModal.seriesId
-                      ? taskForm.repeat_daily
-                        ? t("Changes apply from today on. Untick to stop it repeating.")
-                        : t("It stops repeating; days already done stay.")
-                      : t("Shows on every day until you edit or delete it.")}
-                  </span>
+              <div className={`rounded-2xl border px-3 py-2.5 text-sm transition ${taskForm.repeat ? "border-emerald-300 bg-emerald-50" : "border-zinc-200"}`}>
+                <span className="flex items-center gap-1.5 font-medium text-zinc-800"><Repeat className="h-3.5 w-3.5" />{t("Repeat")}</span>
+                <div className="mt-2 grid grid-cols-4 gap-1 rounded-xl bg-white p-1 ring-1 ring-zinc-200">
+                  {(["", "daily", "weekly", "monthly"] as const).map((r) => (
+                    <button
+                      key={r || "never"}
+                      type="button"
+                      onClick={() => setTaskForm((p) => ({ ...p, repeat: r }))}
+                      className={`rounded-lg px-2 py-1.5 text-xs font-medium transition ${taskForm.repeat === r ? "bg-zinc-900 text-white" : "text-zinc-600 hover:bg-zinc-100"}`}
+                    >
+                      {r ? t(REPEAT_LABELS[r]) : t("Never")}
+                    </button>
+                  ))}
+                </div>
+                <span className="mt-2 block text-xs text-zinc-500">
+                  {(() => {
+                    const editing = taskModal.seriesId ? series.find((x) => x.id === taskModal.seriesId) : null;
+                    if (taskModal.seriesId && !taskForm.repeat) return t("It stops repeating; days already done stay.");
+                    if (!taskForm.repeat) return t("Happens once, on its date.");
+                    // The day a weekly or monthly task keeps: the series' own, or the chosen date.
+                    const anchor =
+                      editing && editing.repeat === taskForm.repeat
+                        ? editing.start_date
+                        : editing
+                          ? taskModal.date
+                          : taskForm.date || taskModal.date;
+                    if (!anchor && taskForm.repeat !== "daily") return t("Pick the date it starts on.");
+                    const rhythm =
+                      taskForm.repeat === "daily"
+                        ? t("Shows on every day until you edit or delete it.")
+                        : taskForm.repeat === "weekly"
+                          ? t("Every {day}", { day: t(DAY_NAMES[isoParts(anchor).weekday]) })
+                          : t("Day {n} of every month", { n: String(isoParts(anchor).day) });
+                    return editing ? `${rhythm} ${t("Changes apply from today on.")}` : rhythm;
+                  })()}
                 </span>
-              </label>
+              </div>
               {!taskModal.seriesId && (
                 <div>
-                  <label className="mb-1.5 block text-xs font-medium text-zinc-600">{taskForm.repeat_daily ? t("Starts on") : t("Date")}</label>
+                  <label className="mb-1.5 block text-xs font-medium text-zinc-600">{taskForm.repeat ? t("Starts on") : t("Date")}</label>
                   <input
                     type="date"
                     className="w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm outline-none focus:border-zinc-900"
@@ -1863,7 +1959,7 @@ function DayTaskList(props: DayTaskListProps) {
                     {task.series_id && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 text-emerald-700 ring-1 ring-emerald-100">
                         <Repeat className="h-3 w-3" />
-                        {t("Daily")}
+                        {t(REPEAT_LABELS[sopCtx.repeatOf[task.series_id]] ?? "Repeats")}
                       </span>
                     )}
                     {task.crop_or_activity && <span>· {task.crop_or_activity}</span>}
