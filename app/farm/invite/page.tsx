@@ -10,6 +10,7 @@ import { useFarmRole } from "@/hooks/useFarmRole";
 import { ManagerOnly } from "@/components/ManagerOnly";
 import { useT, useLanguage } from "@/lib/i18n";
 import { LanguageToggle } from "@/components/LanguageToggle";
+import { useFormDraft } from "@/hooks/useFormDraft";
 
 type Member = {
   id: string;
@@ -17,6 +18,8 @@ type Member = {
   user_email: string | null;
   role_on_farm: string;
   created_at: string;
+  /** Name from Settings or set by a manager. */
+  full_name?: string | null;
 };
 
 type JoinRequest = {
@@ -49,6 +52,13 @@ export default function InvitePage() {
   const [inviting, setInviting] = useState(false);
   const [inviteSuccess, setInviteSuccess] = useState("");
   const [savingRoleId, setSavingRoleId] = useState<string | null>(null);
+  /* Managers name people here; the name shows on tasks instead of their email. */
+  const [namingId, setNamingId] = useState<string | null>(null);
+  const [nameDraft, setNameDraft, clearNameDraft] = useFormDraft(
+    namingId && activeFarmId ? `member-name:${activeFarmId}:${namingId}` : null,
+    { name: "" }
+  );
+  const [savingName, setSavingName] = useState(false);
 
   useFarmSelection({ farms, activeFarmId, setActiveFarmId });
   const { role, isManager, loading: roleLoading } = useFarmRole(activeFarmId);
@@ -59,7 +69,7 @@ export default function InvitePage() {
   }, [activeFarmId]);
 
   async function loadData(farmId: string) {
-    const [membersRes, { data: requestRows }] = await Promise.all([
+    const [membersRes, { data: requestRows }, { data: names }] = await Promise.all([
       fetch(`/api/members/list?farmId=${farmId}`).then(async (r) => {
         const text = await r.text();
         if (!text) return { members: [] };
@@ -72,9 +82,11 @@ export default function InvitePage() {
         .eq("farm_id", farmId)
         .eq("status", "pending")
         .order("created_at", { ascending: true }),
+      supabase.rpc("farm_member_names", { p_farm_id: farmId }),
     ]);
     if (activeFarmIdRef.current !== farmId) return;
-    setMembers((membersRes.members ?? []) as Member[]);
+    const nameById = new Map(((names ?? []) as { profile_id: string; full_name: string | null }[]).map((n) => [n.profile_id, n.full_name]));
+    setMembers(((membersRes.members ?? []) as Member[]).map((m) => ({ ...m, full_name: nameById.get(m.profile_id) ?? null })));
     setJoinRequests((requestRows ?? []) as JoinRequest[]);
   }
 
@@ -96,6 +108,35 @@ export default function InvitePage() {
     if (!activeFarmId) return;
     loadData(activeFarmId).catch((err) => setError(errMsg(err, t("Failed to load"))));
   }, [activeFarmId]);
+
+  function startNaming(m: Member) {
+    setNameDraft({ name: m.full_name ?? "" });
+    setNamingId(m.profile_id);
+  }
+
+  async function saveName(m: Member) {
+    setSavingName(true);
+    setError("");
+    const { error: err } = await supabase.rpc("set_farm_member_name", {
+      p_farm_id: activeFarmId,
+      p_profile_id: m.profile_id,
+      p_name: nameDraft.name,
+    });
+    setSavingName(false);
+    if (err) {
+      setError(err.message);
+      return;
+    }
+    const name = nameDraft.name.trim() || null;
+    setMembers((prev) => prev.map((x) => (x.profile_id === m.profile_id ? { ...x, full_name: name } : x)));
+    clearNameDraft();
+    setNamingId(null);
+  }
+
+  function cancelNaming() {
+    clearNameDraft();
+    setNamingId(null);
+  }
 
   async function handleAccept(req: JoinRequest) {
     setProcessingId(req.id);
@@ -357,8 +398,38 @@ export default function InvitePage() {
               <div className="mt-4 space-y-2">
                 {members.map((m) => (
                   <div key={m.id} className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-100 px-4 py-3">
-                    <div>
-                      <p className="text-sm font-medium text-zinc-900">{m.user_email ?? t("No email")}</p>
+                    <div className="min-w-0 flex-1">
+                      {namingId === m.profile_id ? (
+                        <form
+                          onSubmit={(e) => { e.preventDefault(); saveName(m); }}
+                          className="flex flex-wrap items-center gap-2"
+                        >
+                          <input
+                            autoFocus
+                            value={nameDraft.name}
+                            onChange={(e) => setNameDraft({ name: e.target.value })}
+                            placeholder={t("First name")}
+                            maxLength={60}
+                            className="min-w-0 flex-1 rounded-lg border border-zinc-300 px-2.5 py-1.5 text-sm outline-none focus:border-zinc-900"
+                          />
+                          <button type="submit" disabled={savingName} className="rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50">
+                            {savingName ? t("Saving…") : t("Save")}
+                          </button>
+                          <button type="button" onClick={cancelNaming} className="rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-50">
+                            {t("Cancel")}
+                          </button>
+                        </form>
+                      ) : (
+                        <p className="flex flex-wrap items-baseline gap-x-2 text-sm font-medium text-zinc-900">
+                          {m.full_name ? <span>{m.full_name}</span> : <span className="text-zinc-400">{t("No name yet")}</span>}
+                          {isManager && (
+                            <button type="button" onClick={() => startNaming(m)} className="text-xs font-semibold text-emerald-700 hover:underline">
+                              {m.full_name ? t("Edit name") : t("Add name")}
+                            </button>
+                          )}
+                        </p>
+                      )}
+                      <p className="mt-0.5 break-all text-xs text-zinc-500">{m.user_email ?? t("No email")}</p>
                       <div className="mt-0.5 flex items-center gap-2">
                         <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${
                           m.role_on_farm === "owner" ? "bg-zinc-900 text-white" : "bg-zinc-100 text-zinc-600"

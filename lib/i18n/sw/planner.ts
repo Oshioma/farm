@@ -224,6 +224,25 @@ export const planner: Record<string, string> = {
   "Tick it off on the day": "Weka tiki siku yenyewe",
   "Stop \"{title}\" repeating? It goes from today and the days ahead; days already done stay.": "Acha kurudia \"{title}\"? Itaondolewa leo na siku zijazo; siku zilizokamilika zinabaki.",
 
+  /* Weekly and monthly repeats */
+  "Repeat": "Rudia",
+  "Never": "Hapana",
+  "Weekly": "Kila wiki",
+  "Monthly": "Kila mwezi",
+  "Repeats": "Inarudiwa",
+  "Happens once, on its date.": "Inafanyika mara moja, siku yake.",
+  "Every {day}": "Kila {day}",
+  "Day {n} of every month": "Tarehe {n} kila mwezi",
+  "Changes apply from today on.": "Mabadiliko yanaanza leo.",
+  "Pick the date it starts on.": "Chagua tarehe ya kuanza.",
+  "Sunday": "Jumapili",
+  "Monday": "Jumatatu",
+  "Tuesday": "Jumanne",
+  "Wednesday": "Jumatano",
+  "Thursday": "Alhamisi",
+  "Friday": "Ijumaa",
+  "Saturday": "Jumamosi",
+
   /* SOPs on planner tasks */
   "No SOP": "Bila SOP",
   "Remove SOP": "Ondoa SOP",
