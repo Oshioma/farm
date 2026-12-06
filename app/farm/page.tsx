@@ -27,6 +27,7 @@ import {
   getOtherFarmsWants,
   saveActiveFarmId,
   getActiveFarmId,
+  memberName,
 } from "@/lib/farm";
 import type { Farm, Zone, Crop, Task, Activity, Expense, Asset, Pest, Sale, CollectedOrder, FertilisationEntry, CompostEntry, MulchEntry, PestControlEntry, Plant, HarvestEtaEntry, FarmMember, Want, WantWithFarm, HarvestLog } from "@/lib/farm";
 import { formatDate, formatMoney, badgeClass } from "@/app/farm/utils";
@@ -569,7 +570,7 @@ export default function FarmPage() {
 
   const memberEmailMap = useMemo(() => {
     const map: Record<string, string> = {};
-    for (const m of members) map[m.profile_id] = m.user_email ?? m.profile_id;
+    for (const m of members) map[m.profile_id] = memberName(m);
     return map;
   }, [members]);
 
@@ -2347,7 +2348,7 @@ export default function FarmPage() {
                               className="w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm outline-none focus:border-zinc-900"
                             >
                               <option value="">{t("Unassigned")}</option>
-                              {members.map((m) => <option key={m.profile_id} value={m.profile_id}>{m.user_email ?? m.profile_id}</option>)}
+                              {members.map((m) => <option key={m.profile_id} value={m.profile_id}>{memberName(m)}</option>)}
                             </select>
                             <input
                               type="date"

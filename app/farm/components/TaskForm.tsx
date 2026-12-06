@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import type { Zone, Crop, FarmMember, GoalTimeframe } from "@/lib/farm";
+import { memberName } from "@/lib/farm";
 import { useT } from "@/lib/i18n";
 
 export type TaskFormData = {
@@ -190,7 +191,7 @@ export function TaskForm({
             <option value="">{t("Unassigned (general task)")}</option>
             {members.map((m) => (
               <option key={m.profile_id} value={m.profile_id}>
-                {m.user_email ?? m.profile_id}
+                {memberName(m)}
               </option>
             ))}
           </select>

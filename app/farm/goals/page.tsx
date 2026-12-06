@@ -9,6 +9,7 @@ import {
   getCrops,
   getTasks,
   getMembers,
+  memberName,
 } from "@/lib/farm";
 import type { Farm, Zone, Crop, Task, FarmMember, GoalTimeframe } from "@/lib/farm";
 import { formatDate, badgeClass } from "@/app/farm/utils";
@@ -195,7 +196,7 @@ export default function WorkerGoalsPage() {
 
   const memberEmailMap = useMemo(() => {
     const map: Record<string, string> = {};
-    for (const m of members) map[m.profile_id] = m.user_email ?? m.profile_id;
+    for (const m of members) map[m.profile_id] = memberName(m);
     return map;
   }, [members]);
 
@@ -535,7 +536,7 @@ export default function WorkerGoalsPage() {
                   <option value="__unassigned__">{t("Unassigned")}</option>
                   {members.map((m) => (
                     <option key={m.profile_id} value={m.profile_id}>
-                      {m.user_email ?? m.profile_id}
+                      {memberName(m)}
                     </option>
                   ))}
                 </select>

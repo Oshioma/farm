@@ -1,16 +1,29 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabase, getCurrentUser } from "@/lib/supabase";
 import { useFocusTarget } from "@/hooks/useFocusTarget";
 import type { FarmMember } from "@/lib/farm";
+import { memberName } from "@/lib/farm";
 import { ExpandableText } from "@/app/farm/components/ExpandableText";
 import { LogHoursModal } from "@/app/farm/components/LogHoursModal";
 import { useT } from "@/lib/i18n";
 import { useFormDraft } from "@/hooks/useFormDraft";
 import { richTextHtml, richTextClass } from "@/app/farm/components/RichTextEditor";
+import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  TouchSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import {
   Moon,
   Sprout,
@@ -40,6 +53,8 @@ import {
   FileText,
   ExternalLink,
   X,
+  GripVertical,
+  Users,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -98,6 +113,7 @@ interface LunarTask {
   carried_over_from: string | null;
   series_id: string | null;
   sop_ids: string[] | null;
+  sort_order: number | null;
   /** A daily task's future day, drawn from its series; it is saved on the day itself. */
   preview?: boolean;
 }
@@ -125,9 +141,15 @@ interface PlannerSop {
 }
 
 /* Lets the task cards, however deep, show SOP names and open one. */
-const SopContext = createContext<{ byId: Record<string, PlannerSop>; open: (id: string) => void }>({
+const SopContext = createContext<{
+  byId: Record<string, PlannerSop>;
+  open: (id: string) => void;
+  /** Saves a day's new order after a drag; ids are the tasks shown, in their new order. */
+  reorder: (shownIds: string[]) => void;
+}>({
   byId: {},
   open: () => {},
+  reorder: () => {},
 });
 
 interface TaskForm {
@@ -161,7 +183,7 @@ const BLANK_TASK: TaskForm = {
 };
 
 const TASK_SELECT =
-  "id, lunar_day_id, date, title, category, crop_or_activity, notes, status, reminder_date, reminder_note, reminder_status, assigned_to, carried_over_from, series_id, sop_ids";
+  "id, lunar_day_id, date, title, category, crop_or_activity, notes, status, reminder_date, reminder_note, reminder_status, assigned_to, carried_over_from, series_id, sop_ids, sort_order";
 const SERIES_SELECT = "id, title, category, crop_or_activity, notes, assigned_to, start_date, active, sop_ids";
 const DAY_SELECT =
   "id, date, calculated_moon_phase, manual_moon_phase, moon_phase_override, notes";
@@ -239,7 +261,9 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
   const [sopCategories, setSopCategories] = useState<{ id: string; name: string }[]>([]);
   const [openSopId, setOpenSopId] = useState<string | null>(null);
   const sopById = useMemo(() => Object.fromEntries(sops.map((d) => [d.id, d])), [sops]);
-  const sopContext = useMemo(() => ({ byId: sopById, open: setOpenSopId }), [sopById]);
+  /* The task lists sit deep in the tree; they reach the planner's reorder through context. */
+  const reorderRef = useRef<(ids: string[]) => void>(() => {});
+  const sopContext = useMemo(() => ({ byId: sopById, open: setOpenSopId, reorder: (ids: string[]) => reorderRef.current(ids) }), [sopById]);
 
   /* The farm's SOPs, for the task form's picker and the task cards. A personal
      planner (no farm) has none. */
@@ -304,6 +328,7 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
       .select(TASK_SELECT)
       .gte("date", start)
       .lte("date", end)
+      .order("sort_order", { ascending: true, nullsFirst: false })
       .order("created_at", { ascending: true });
     taskQuery = farmId ? taskQuery.eq("farm_id", farmId) : taskQuery.eq("user_id", uid);
 
@@ -471,6 +496,7 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
           carried_over_from: null,
           series_id: s.id,
           sop_ids: s.sop_ids,
+          sort_order: null,
           preview: true,
         });
       }
@@ -480,9 +506,51 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
 
   const memberEmailMap = useMemo(() => {
     const map: Record<string, string> = {};
-    for (const m of members ?? []) map[m.profile_id] = m.user_email ?? m.profile_id;
+    for (const m of members ?? []) map[m.profile_id] = memberName(m);
     return map;
   }, [members]);
+
+  /* Pick a person to see only their tasks. Chips list whoever has tasks in view. */
+  const [assigneeFilter, setAssigneeFilter] = useState<string>("all");
+  const assigneeCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const list of Object.values(tasksByDate)) {
+      for (const task of list) if (task.assigned_to) counts[task.assigned_to] = (counts[task.assigned_to] ?? 0) + 1;
+    }
+    return counts;
+  }, [tasksByDate]);
+  const shownTasksByDate = useMemo(() => {
+    if (assigneeFilter === "all") return tasksByDate;
+    const map: Record<string, LunarTask[]> = {};
+    for (const [date, list] of Object.entries(tasksByDate)) map[date] = list.filter((task) => task.assigned_to === assigneeFilter);
+    return map;
+  }, [tasksByDate, assigneeFilter]);
+
+  /* A drag changes the order of the tasks shown; any hidden by the person
+     filter keep their places, so one person's order never jumbles another's. */
+  async function reorderDay(shownIds: string[]) {
+    const date = tasks.find((task) => task.id === shownIds[0])?.date;
+    if (!date) return;
+    const dayTasks = tasks.filter((task) => task.date === date);
+    const shown = new Set(shownIds);
+    let next = 0;
+    const ordered = dayTasks.map((task) => (shown.has(task.id) ? dayTasks.find((d) => d.id === shownIds[next++])! : task));
+    setTasks((prev) => [
+      ...prev.filter((task) => task.date !== date),
+      ...ordered.map((task, index) => ({ ...task, sort_order: index })),
+    ]);
+    try {
+      const results = await Promise.all(
+        ordered.map((task, index) => supabase.from("lunar_tasks").update({ sort_order: index }).eq("id", task.id))
+      );
+      const failed = results.find((res) => res.error);
+      if (failed?.error) throw failed.error;
+    } catch (err) {
+      setError(errMsg(err, "Failed to save the new order"));
+      await refresh();
+    }
+  }
+  reorderRef.current = reorderDay;
 
   // -------------------------------------------------------------------------
   // Best Next 3 Days — scan the next 30 days using calculated phases
@@ -1080,6 +1148,32 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
           <p className="-mt-2 mb-4 text-sm text-zinc-500">{t("Plan farm goals by the rhythm of the moon.")}</p>
         )}
 
+        {/* People with tasks in view: pick one to see only their tasks */}
+        {(Object.keys(assigneeCounts).length > 0 || assigneeFilter !== "all") && (
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            <Users className="h-4 w-4 text-zinc-400" />
+            {[
+              { key: "all", label: t("Everyone"), n: null as number | null },
+              ...Object.entries(assigneeCounts)
+                .map(([id, n]) => ({ key: id, label: memberEmailMap[id] ?? t("Assigned"), n: n as number | null }))
+                .sort((a, b) => a.label.localeCompare(b.label)),
+            ].map((chip) => (
+              <button
+                key={chip.key}
+                onClick={() => setAssigneeFilter(chip.key)}
+                className={`rounded-full px-3 py-1.5 text-xs font-medium transition ${
+                  assigneeFilter === chip.key
+                    ? "bg-indigo-600 text-white"
+                    : "border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100"
+                }`}
+              >
+                {chip.label}
+                {chip.n !== null && <span className={assigneeFilter === chip.key ? "ml-1 text-indigo-200" : "ml-1 text-zinc-400"}>{chip.n}</span>}
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* Day cards / month grid */}
         {loading ? (
           <div className="rounded-3xl border border-zinc-200 bg-white p-8 text-sm text-zinc-500 shadow-sm">
@@ -1090,7 +1184,7 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
             dates={visibleDates}
             todayISO={todayISO}
             resolvedPhase={resolvedPhase}
-            tasksByDate={tasksByDate}
+            tasksByDate={shownTasksByDate}
             onOpenDay={openDay}
             onAddTask={openAddTask}
             showLunar={tab === "lunar"}
@@ -1110,7 +1204,7 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
                   isToday={dateISO === todayISO}
                   phase={phase}
                   overridden={overridden}
-                  tasks={tasksByDate[dateISO] ?? []}
+                  tasks={shownTasksByDate[dateISO] ?? []}
                   noteValue={noteDrafts[dateISO] ?? days[dateISO]?.notes ?? ""}
                   savingNote={savingNoteFor === dateISO}
                   busyTaskId={busyTaskId}
@@ -1135,7 +1229,7 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
                     key={dateISO}
                     dateISO={dateISO}
                     phase={resolvedPhase(dateISO).phase}
-                    tasks={tasksByDate[dateISO] ?? []}
+                    tasks={shownTasksByDate[dateISO] ?? []}
                     busyTaskId={busyTaskId}
                     memberEmailMap={memberEmailMap}
                     showLunar={tab === "lunar"}
@@ -1438,7 +1532,7 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
                     <option value="">{t("Unassigned")}</option>
                     {members.map((m) => (
                       <option key={m.profile_id} value={m.profile_id}>
-                        {m.user_email ?? m.profile_id}
+                        {memberName(m)}
                       </option>
                     ))}
                   </select>
@@ -1669,6 +1763,22 @@ function DayTaskList(props: DayTaskListProps) {
   const { tasks, busyTaskId, memberEmailMap, columns = 1, onEditTask, onToggleDone, onDeleteTask } = props;
   const t = useT();
   const sopCtx = useContext(SopContext);
+  const dndId = useId(); // stable ids so server and browser render the same markup
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
+  /* Future days of a daily task are previews, so they stay put. */
+  const sortableIds = tasks.filter((task) => !task.preview).map((task) => task.id);
+  function handleDragEnd(event: DragEndEvent) {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const from = sortableIds.indexOf(String(active.id));
+    const to = sortableIds.indexOf(String(over.id));
+    if (from < 0 || to < 0) return;
+    sopCtx.reorder(arrayMove(sortableIds, from, to));
+  }
   /* A lunar task notification links here with ?task=<id>. */
   const focusTaskId = useFocusTarget("task", "lunar-task", true);
   const grid =
@@ -1684,6 +1794,8 @@ function DayTaskList(props: DayTaskListProps) {
           {t("No tasks yet.")}
         </p>
       ) : (
+        <DndContext id={dndId} sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+        <SortableContext items={sortableIds} strategy={rectSortingStrategy}>
         <ul className={grid}>
           {tasks.map((task) => {
             const Icon = CATEGORY_ICON[task.category ?? "Other"] ?? CircleDot;
@@ -1691,10 +1803,13 @@ function DayTaskList(props: DayTaskListProps) {
             const busy = busyTaskId === task.id;
             const preview = !!task.preview;
             return (
+              <SortableTask key={task.id} id={task.id} disabled={preview || sortableIds.length < 2}>
+              {({ setNodeRef, style, handle, dragging }) => (
               <li
-                key={task.id}
+                ref={setNodeRef}
+                style={style}
                 id={`lunar-task-${task.id}`}
-                className={`flex items-start gap-2 rounded-xl border px-2.5 py-2 text-sm transition ${
+                className={`flex items-start gap-2 rounded-xl border px-2.5 py-2 text-sm transition ${dragging ? "relative z-10 shadow-lg ring-2 ring-emerald-300 " : ""}${
                   focusTaskId === task.id
                     ? "border-emerald-400 bg-emerald-50/60 ring-2 ring-emerald-300"
                     : done
@@ -1704,6 +1819,17 @@ function DayTaskList(props: DayTaskListProps) {
                         : "border-zinc-100 bg-zinc-50"
                 }`}
               >
+                {handle && (
+                  <button
+                    type="button"
+                    {...handle}
+                    aria-label={t("Drag to reorder")}
+                    title={t("Drag to reorder")}
+                    className="-ml-1 mt-0.5 shrink-0 cursor-grab touch-none rounded p-0.5 text-zinc-300 transition hover:text-zinc-500 active:cursor-grabbing"
+                  >
+                    <GripVertical className="h-4 w-4" />
+                  </button>
+                )}
                 <button
                   onClick={() => onToggleDone(task)}
                   disabled={busy || preview}
@@ -1810,10 +1936,39 @@ function DayTaskList(props: DayTaskListProps) {
                   </button>
                 </div>
               </li>
+              )}
+              </SortableTask>
             );
           })}
         </ul>
+        </SortableContext>
+        </DndContext>
       )}
+    </>
+  );
+}
+
+/* One draggable task. The grip is the only handle, so taps on the tick box,
+   SOP chips and buttons, and scrolling on a phone, never start a drag. */
+function SortableTask(props: {
+  id: string;
+  disabled: boolean;
+  children: (p: {
+    setNodeRef: (el: HTMLElement | null) => void;
+    style: React.CSSProperties;
+    handle: Record<string, unknown> | null;
+    dragging: boolean;
+  }) => React.ReactNode;
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: props.id, disabled: props.disabled });
+  return (
+    <>
+      {props.children({
+        setNodeRef,
+        style: { transform: CSS.Transform.toString(transform), transition },
+        handle: props.disabled ? null : { ...attributes, ...listeners },
+        dragging: isDragging,
+      })}
     </>
   );
 }

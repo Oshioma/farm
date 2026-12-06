@@ -130,4 +130,11 @@ export const settings: Record<string, string> = {
   "This cannot be undone. All farm data will be lost.": "Hili haliwezi kutenduliwa. Data yote ya shamba itapotea.",
   "Deleting…": "Inafuta…",
   "Permanently delete": "Futa kabisa",
+
+  /* Your name */
+  "Your name": "Jina lako",
+  "Your first name is shown on tasks and in the planner instead of your email.": "Jina lako la kwanza linaonyeshwa kwenye kazi na kwenye mpangilio badala ya barua pepe yako.",
+  "First name": "Jina la kwanza",
+  "e.g. Elena": "mf. Elena",
+  "Name saved. Your farm now sees {name} on tasks.": "Jina limehifadhiwa. Shamba lako sasa linaona {name} kwenye kazi.",
 };
