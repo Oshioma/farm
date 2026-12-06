@@ -12,6 +12,7 @@ import { useFarmSelection } from "@/hooks/useFarmSelection";
 import { ManagerOnly } from "@/components/ManagerOnly";
 import { useT, useLanguage } from "@/lib/i18n";
 import { LanguageToggle } from "@/components/LanguageToggle";
+import { useFormDraft } from "@/hooks/useFormDraft";
 
 type CsvValue = string | number | boolean | null | undefined;
 
@@ -31,6 +32,43 @@ export default function SettingsPage() {
 
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+
+  /* Your own first name, shown to the farm on tasks instead of your email. */
+  const [userId, setUserId] = useState("");
+  const [savedName, setSavedName] = useState("");
+  const [nameForm, setNameForm, clearNameDraft] = useFormDraft(userId ? `settings-name:${userId}` : null, { name: "" });
+  const [savingName, setSavingName] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      const user = await getCurrentUser();
+      if (!user) return;
+      const { data } = await supabase.from("profiles").select("full_name").eq("id", user.id).maybeSingle();
+      const name = data?.full_name?.trim() ?? "";
+      setSavedName(name);
+      // A restored draft (applied once the key is set) wins over the saved name.
+      setNameForm((prev) => (prev.name ? prev : { name }));
+      setUserId(user.id);
+    })();
+  }, []);
+
+  async function handleSaveName(e: React.FormEvent) {
+    e.preventDefault();
+    const name = nameForm.name.trim();
+    if (!userId || !name) return;
+    setSavingName(true);
+    setError("");
+    setSuccess("");
+    const { error: err } = await supabase.from("profiles").update({ full_name: name }).eq("id", userId);
+    setSavingName(false);
+    if (err) {
+      setError(err.message);
+      return;
+    }
+    clearNameDraft();
+    setSavedName(name);
+    setSuccess(t("Name saved. Your farm now sees {name} on tasks.", { name: name.split(/\s+/)[0] }));
+  }
 
   const activeFarm = farms.find((f) => f.id === activeFarmId);
   /* Public listing: null while unknown, false when the column is missing. */
@@ -443,6 +481,30 @@ export default function SettingsPage() {
           {success}
         </div>
       )}
+
+      <section className="mb-6 rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm">
+        <h2 className="text-lg font-semibold">{t("Your name")}</h2>
+        <p className="mt-1 text-sm text-zinc-500">{t("Your first name is shown on tasks and in the planner instead of your email.")}</p>
+        <form onSubmit={handleSaveName} className="mt-4 flex flex-wrap items-end gap-3">
+          <label className="min-w-0 flex-1 text-sm font-medium text-zinc-700">
+            {t("First name")}
+            <input
+              value={nameForm.name}
+              onChange={(e) => setNameForm({ name: e.target.value })}
+              placeholder={t("e.g. Elena")}
+              autoComplete="given-name"
+              className="mt-1.5 block w-full rounded-xl border border-zinc-300 px-3 py-2.5 outline-none focus:border-zinc-900"
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={savingName || !nameForm.name.trim() || nameForm.name.trim() === savedName}
+            className="rounded-xl bg-zinc-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+          >
+            {savingName ? t("Saving…") : t("Save")}
+          </button>
+        </form>
+      </section>
 
       <section className="mb-6 rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm">
         <h2 className="text-lg font-semibold">{t("Growing practices")}</h2>

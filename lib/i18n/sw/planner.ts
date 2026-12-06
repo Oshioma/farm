@@ -231,4 +231,7 @@ export const planner: Record<string, string> = {
   "No SOPs yet. Add them on the Systems page.": "Hakuna SOP bado. Ziongeze kwenye ukurasa wa Mifumo.",
   "This SOP has no written steps yet.": "SOP hii haina hatua zilizoandikwa bado.",
   "Open Google Doc": "Fungua Google Doc",
+
+  /* Reordering tasks */
+  "Drag to reorder": "Buruta kupanga upya",
 };

@@ -202,7 +202,20 @@ export type FarmMember = {
   profile_id: string;
   user_email: string | null;
   role_on_farm: string | null;
+  /** The name the person gave in Settings, if any. */
+  full_name?: string | null;
 };
+
+/* Phone-only accounts get a stand-in email on this domain. */
+const PHONE_EMAIL_DOMAIN = "@farmers.shamba.online";
+
+/** What to call a member: their first name, else the start of their email. */
+export function memberName(m: Pick<FarmMember, "profile_id" | "user_email" | "full_name">): string {
+  const first = m.full_name?.trim().split(/\s+/)[0];
+  if (first) return first;
+  if (m.user_email && !m.user_email.endsWith(PHONE_EMAIL_DOMAIN)) return m.user_email.split("@")[0];
+  return `Member ${m.profile_id.slice(0, 4)}`;
+}
 
 export type Activity = {
   id: string;
@@ -355,7 +368,10 @@ export async function getMembers(farmId: string): Promise<FarmMember[]> {
     .eq("farm_id", farmId);
 
   if (error) throw new Error(`getMembers failed: ${error.message}`);
-  return (data ?? []) as FarmMember[];
+  /* Names live on private profiles; this function shares them within the farm. */
+  const { data: names } = await supabase.rpc("farm_member_names", { p_farm_id: farmId });
+  const nameById = new Map(((names ?? []) as { profile_id: string; full_name: string | null }[]).map((n) => [n.profile_id, n.full_name]));
+  return ((data ?? []) as FarmMember[]).map((m) => ({ ...m, full_name: nameById.get(m.profile_id) ?? null }));
 }
 
 export async function getActivities(farmId: string): Promise<Activity[]> {
