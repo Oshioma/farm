@@ -201,4 +201,10 @@ export const harvest: Record<string, string> = {
   "Kilos to EH and ORG, from the harvest logs.": "Kilo kwa EH na ORG, kutoka kumbukumbu za mavuno.",
   "Sort {n} harvests →": "Panga mavuno {n} →",
   "Harvest logs →": "Kumbukumbu za mavuno →",
+
+  /* Logging several crops at once */
+  "Crop {n}": "Zao {n}",
+  "+ Add another crop": "+ Ongeza zao lingine",
+  "Log {n} harvests": "Rekodi mavuno {n}",
+  "{n} saved.": "{n} yamehifadhiwa.",
 };
