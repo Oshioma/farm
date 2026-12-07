@@ -35,7 +35,7 @@ import { CropForm } from "@/app/farm/components/CropForm";
 import { TaskForm } from "@/app/farm/components/TaskForm";
 import { HarvestForm } from "@/app/farm/components/HarvestForm";
 import { formatYield, isCountedCrop, kgPerUnitValue, splitTotals } from "@/lib/harvest";
-import { logHarvest } from "@/lib/harvestLog";
+import { logHarvests } from "@/lib/harvestLog";
 import { ExpenseForm } from "@/app/farm/components/ExpenseForm";
 import { AssetForm } from "@/app/farm/components/AssetForm";
 import { PestForm } from "@/app/farm/components/PestForm";
@@ -1190,17 +1190,18 @@ export default function FarmPage() {
     }
   }
 
-  async function handleLogHarvest(data: HarvestFormData): Promise<boolean> {
-    if (!activeFarmId) return false;
+  async function handleLogHarvest(items: HarvestFormData[]): Promise<{ saved: number }> {
+    if (!activeFarmId) return { saved: 0 };
     try {
       setError("");
-      const { splitError } = await logHarvest(activeFarmId, data, crops, t);
-      await loadFarmData(activeFarmId);
-      if (splitError) setError(splitError);
-      return true;
+      const { saved, error, splitErrors } = await logHarvests(activeFarmId, items, crops, t);
+      if (saved > 0) await loadFarmData(activeFarmId);
+      if (error) setError(saved > 0 ? `${t("{n} saved.", { n: saved })} ${error}` : error);
+      else if (splitErrors.length) setError(splitErrors[0]);
+      return { saved };
     } catch (err) {
       setError(errMsg(err, t("Failed to log harvest")));
-      return false;
+      return { saved: 0 };
     }
   }
 
@@ -2067,10 +2068,10 @@ export default function FarmPage() {
                     defaultCropId={defaultCropId}
                     defaultZoneId={defaultZoneId}
                     draftKey={`harvest-new:${activeFarmId}`}
-                    onSubmit={async (data) => {
-                      const ok = await handleLogHarvest(data);
-                      if (ok) setActiveForm(null);
-                      return ok;
+                    onSubmit={async (items) => {
+                      const result = await handleLogHarvest(items);
+                      if (result.saved >= items.length) setActiveForm(null);
+                      return result;
                     }}
                   />
                 )}

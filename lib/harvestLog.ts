@@ -19,19 +19,8 @@ function checkSplit(t: Translate, harvestKg: number | null, splits: HarvestSplit
   }
 }
 
-/**
- * Save a new harvest, add it to the crop's running yield and the activity
- * feed, and record where it went. Throws with a translated message when the
- * input is invalid or the harvest could not be saved. When only the split
- * fails the harvest stays saved and `splitError` says so: the farmer must not
- * be sent back to submit again, which would log the harvest twice.
- */
-export async function logHarvest(
-  farmId: string,
-  data: HarvestFormData,
-  crops: Crop[],
-  t: Translate
-): Promise<{ splitError: string }> {
+/* Throws a translated message when a harvest cannot be saved as typed. */
+export function checkHarvestInput(data: HarvestFormData, t: Translate) {
   if (!data.crop_id) throw new Error(t("Choose a crop before logging harvest."));
   if (!data.harvest_date) throw new Error(t("Harvest date is required."));
   const counting = data.unit_mode === "units";
@@ -49,6 +38,29 @@ export async function logHarvest(
   if (perPiece !== null && (!Number.isFinite(perPiece) || perPiece <= 0)) {
     throw new Error(t("The weight of one piece must be more than 0."));
   }
+  const estimate = counting && weighedKg === null ? estimatedKg(data.quantity_units, data.kg_per_unit) : null;
+  const qty = weighedKg ?? estimate;
+  checkSplit(t, qty, qty !== null && data.split ? splitsFromFields(data.split) : []);
+}
+
+/**
+ * Save a new harvest, add it to the crop's running yield and the activity
+ * feed, and record where it went. Throws with a translated message when the
+ * input is invalid or the harvest could not be saved. When only the split
+ * fails the harvest stays saved and `splitError` says so: the farmer must not
+ * be sent back to submit again, which would log the harvest twice.
+ */
+export async function logHarvest(
+  farmId: string,
+  data: HarvestFormData,
+  crops: Crop[],
+  t: Translate
+): Promise<{ splitError: string; cropUpdates: Record<string, unknown> }> {
+  checkHarvestInput(data, t);
+  const counting = data.unit_mode === "units";
+  const harvestUnits = counting ? Math.floor(Number(data.quantity_units)) : null;
+  const weighedKg = data.quantity_kg.trim() ? Number(data.quantity_kg) : null;
+  const perPiece = counting && data.kg_per_unit.trim() ? Number(data.kg_per_unit) : null;
 
   const selectedCrop = crops.find((crop) => crop.id === data.crop_id) ?? null;
 
@@ -127,7 +139,43 @@ export async function logHarvest(
     meta: `${amount} · ${data.quality}`,
   });
 
-  return { splitError };
+  return { splitError, cropUpdates };
+}
+
+/**
+ * Save several harvests in one go (one per crop line), in order. Every line is
+ * checked before anything is saved. If a save still fails part way, `saved`
+ * says how many lines went in, so the form can drop those and the farmer only
+ * retries the rest — never logging a harvest twice.
+ */
+export async function logHarvests(
+  farmId: string,
+  items: HarvestFormData[],
+  crops: Crop[],
+  t: Translate
+): Promise<{ saved: number; error: string; splitErrors: string[] }> {
+  items.forEach((item, i) => {
+    try {
+      checkHarvestInput(item, t);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(items.length > 1 ? `${t("Crop {n}", { n: i + 1 })}: ${msg}` : msg);
+    }
+  });
+  /* The same crop can be on two lines: keep its running yield current between saves. */
+  let current = crops;
+  const splitErrors: string[] = [];
+  for (let i = 0; i < items.length; i++) {
+    try {
+      const { splitError, cropUpdates } = await logHarvest(farmId, items[i], current, t);
+      if (splitError) splitErrors.push(splitError);
+      current = current.map((c) => (c.id === items[i].crop_id ? ({ ...c, ...cropUpdates } as Crop) : c));
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : (err as { message?: string })?.message ?? String(err);
+      return { saved: i, error: items.length > 1 ? `${t("Crop {n}", { n: i + 1 })}: ${raw}` : raw, splitErrors };
+    }
+  }
+  return { saved: items.length, error: "", splitErrors };
 }
 
 export type HarvestCorrection = {

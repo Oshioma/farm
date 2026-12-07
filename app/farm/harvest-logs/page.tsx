@@ -13,7 +13,8 @@ import { useFormDraft, discardDraft } from "@/hooks/useFormDraft";
 import { useT, useLanguage } from "@/lib/i18n";
 import { LanguageToggle } from "@/components/LanguageToggle";
 import { splitTotals, splitsFromFields, isCountedCrop, estimatedKg, presetSplitFields } from "@/lib/harvest";
-import { logHarvest, updateHarvest } from "@/lib/harvestLog";
+import { logHarvests, updateHarvest } from "@/lib/harvestLog";
+import { HarvestForm } from "@/app/farm/components/HarvestForm";
 import type { HarvestSplit } from "@/lib/harvest";
 import { HarvestSplitFields, blankSplitFields, splitIsOver } from "@/app/farm/components/HarvestSplitFields";
 import type { SplitFields } from "@/app/farm/components/HarvestSplitFields";
@@ -434,7 +435,36 @@ export default function HarvestLogsPage() {
             {t("+ Log harvest")}
           </button>
         </div>
-        {filteredHarvestLogs.length === 0 && !addingNew ? (
+        {addingNew && activeFarmId && (
+          <div className="mb-4">
+            <HarvestForm
+              zones={zones}
+              crops={crops}
+              defaultCropId=""
+              defaultZoneId=""
+              draftKey={`harvest-logs-new:${activeFarmId}`}
+              onCancel={() => {
+                discardDraft(`harvest-logs-new:${activeFarmId}`);
+                setAddingNew(false);
+              }}
+              onSubmit={async (items) => {
+                try {
+                  setError("");
+                  const { saved, error: saveError, splitErrors } = await logHarvests(activeFarmId, items, crops, t);
+                  if (saved > 0) await reloadLogs();
+                  if (saveError) setError(saved > 0 ? `${t("{n} saved.", { n: saved })} ${saveError}` : saveError);
+                  else if (splitErrors.length) setError(splitErrors[0]);
+                  if (saved >= items.length) setAddingNew(false);
+                  return { saved };
+                } catch (err) {
+                  setError(errMsg(err, t("Failed to log harvest")));
+                  return { saved: 0 };
+                }
+              }}
+            />
+          </div>
+        )}
+        {filteredHarvestLogs.length === 0 ? (
           <div className="rounded-lg border border-zinc-200 bg-white p-8 text-center">
             <p className="text-zinc-500">
               {harvestLogs.length === 0 ? t("No harvest logs yet.") : t("No harvest logs match the current filters.")}
@@ -463,20 +493,6 @@ export default function HarvestLogsPage() {
                 </tr>
               </thead>
               <tbody>
-                {addingNew && activeFarmId && (
-                  <HarvestRowEditor
-                    farmId={activeFarmId}
-                    crops={crops}
-                    zones={zones}
-                    log={null}
-                    onCancel={() => setAddingNew(false)}
-                    onSaved={async (notice) => {
-                      setAddingNew(false);
-                      await reloadLogs();
-                      if (notice) setError(notice);
-                    }}
-                  />
-                )}
                 {filteredHarvestLogs.map((log) =>
                   editingRowId === log.id && activeFarmId ? (
                     <HarvestRowEditor
@@ -746,9 +762,9 @@ function rowFieldsFor(log: HarvestLog | null): RowFields {
 }
 
 /**
- * A harvest row turned into inputs: a new harvest at the top of the table, or
- * an existing one being corrected. What is typed survives a refresh until it
- * is saved or cancelled.
+ * An existing harvest row turned into inputs to correct it. What is typed
+ * survives a refresh until it is saved or cancelled. (New harvests use the
+ * shared multi-crop HarvestForm above the table.)
  */
 function HarvestRowEditor({
   farmId,
@@ -761,12 +777,12 @@ function HarvestRowEditor({
   farmId: string;
   crops: Crop[];
   zones: Zone[];
-  log: HarvestLog | null;
+  log: HarvestLog;
   onCancel: () => void;
-  onSaved: (notice?: string) => void | Promise<void>;
+  onSaved: () => void | Promise<void>;
 }) {
   const t = useT();
-  const draftKey = log ? `harvest-row:${log.id}` : `harvest-row-new:${farmId}`;
+  const draftKey = `harvest-row:${log.id}`;
   const baseline = useMemo(() => rowFieldsFor(log), [log]);
   const [fields, setFields, clearDraft] = useFormDraft<RowFields>(draftKey, baseline);
   const [saving, setSaving] = useState(false);
@@ -792,28 +808,7 @@ function HarvestRowEditor({
     try {
       setSaving(true);
       setError("");
-      let notice = "";
-      if (!log) {
-        const units = fields.quantity_units.trim();
-        const result = await logHarvest(
-          farmId,
-          {
-            crop_id: fields.crop_id,
-            zone_id: fields.zone_id,
-            harvest_date: fields.harvest_date,
-            unit_mode: units ? "units" : "kg",
-            quantity_units: units,
-            quantity_kg: fields.quantity_kg,
-            kg_per_unit: units ? perPiece : "",
-            quality: fields.quality,
-            notes: fields.notes,
-            split,
-          },
-          crops,
-          t
-        );
-        notice = result.splitError;
-      } else {
+      {
         const units = fields.quantity_units.trim() ? Math.floor(Number(fields.quantity_units)) : null;
         const kgValue = typedKg ?? estimate;
         /* Still an estimate only if the kilos were left as they were. */
@@ -836,9 +831,9 @@ function HarvestRowEditor({
         );
       }
       clearDraft();
-      await onSaved(notice || undefined);
+      await onSaved();
     } catch (err) {
-      setError(errMsg(err, log ? t("Failed to save") : t("Failed to log harvest")));
+      setError(errMsg(err, t("Failed to save")));
     } finally {
       setSaving(false);
     }
@@ -865,7 +860,7 @@ function HarvestRowEditor({
             the table itself scrolls sideways. */}
         <div className="sticky left-4 max-w-[calc(100vw-5rem)] lg:max-w-none">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <p className="text-sm font-semibold text-zinc-900">{log ? t("Edit harvest") : t("Log harvest")}</p>
+          <p className="text-sm font-semibold text-zinc-900">{t("Edit harvest")}</p>
           <div className="flex gap-2">
             <button
               type="button"
@@ -880,7 +875,7 @@ function HarvestRowEditor({
               disabled={saving || over || !fields.crop_id}
               className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {saving ? t("Saving...") : log ? t("Save") : t("Log harvest")}
+              {saving ? t("Saving...") : t("Save")}
             </button>
           </div>
         </div>
