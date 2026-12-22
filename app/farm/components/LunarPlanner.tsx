@@ -11,7 +11,7 @@ import { ExpandableText } from "@/app/farm/components/ExpandableText";
 import { LogHoursModal } from "@/app/farm/components/LogHoursModal";
 import { useT } from "@/lib/i18n";
 import { useFormDraft } from "@/hooks/useFormDraft";
-import { richTextHtml, richTextClass } from "@/app/farm/components/RichTextEditor";
+import { RichTextView } from "@/app/farm/components/RichTextView";
 import {
   DndContext,
   KeyboardSensor,
@@ -1754,10 +1754,7 @@ export default function LunarPlanner({ embedded = false, farmId, members }: Prop
             </div>
             <div className="overflow-y-auto p-5">
               {openSop.description ? (
-                <div
-                  className={`text-sm leading-relaxed ${richTextClass}`}
-                  dangerouslySetInnerHTML={{ __html: richTextHtml(openSop.description) }}
-                />
+                <RichTextView text={openSop.description} className="text-sm leading-relaxed" />
               ) : (
                 <p className="text-sm text-zinc-400">{t("This SOP has no written steps yet.")}</p>
               )}

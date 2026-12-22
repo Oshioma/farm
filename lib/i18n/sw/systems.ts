@@ -175,6 +175,19 @@ export const systems: Record<string, string> = {
   "Numbered list": "Orodha ya namba",
   "Clear formatting": "Ondoa mtindo",
 
+  /* SOP photos */
+  "Like this": "Hivi ndivyo",
+  "Not like this": "Sio hivi",
+  "Photo type": "Aina ya picha",
+  "Uploading photo…": "Inapakia picha…",
+  "Photos go under the line you are typing on.": "Picha huwekwa chini ya mstari unaoandika.",
+  "Caption (optional)": "Maelezo ya picha (hiari)",
+  "Move photo up": "Sogeza picha juu",
+  "Move photo down": "Sogeza picha chini",
+  "Remove photo": "Ondoa picha",
+  "Photo didn't upload. Please try again.": "Picha haikupakiwa. Tafadhali jaribu tena.",
+  "That file can't be opened as a photo. Try a JPG or PNG.": "Faili hilo haliwezi kufunguliwa kama picha. Jaribu JPG au PNG.",
+
   /* SOP categories */
   "No category": "Bila kundi",
   "Edit categories": "Badilisha makundi",
