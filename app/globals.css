@@ -83,3 +83,59 @@ body {
     display: block !important;
   }
 }
+
+/* Photos inside SOPs and crop guides (see lib/sopPhotos.ts). A "Like this" and
+   a "Not like this" photo next to each other sit side by side. */
+.rich-text figure {
+  margin: 0.75rem 0;
+}
+.rich-text figure img {
+  display: block;
+  max-width: 100%;
+  max-height: 26rem;
+  border-radius: 0.75rem;
+  border: 1px solid #e4e4e7;
+}
+.rich-text figcaption {
+  margin-top: 0.25rem;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: #71717a;
+}
+.rich-text figure[data-tone] {
+  display: inline-block;
+  vertical-align: top;
+  width: calc(50% - 0.5rem);
+  max-width: 18rem;
+  margin-right: 0.5rem;
+}
+.rich-text figure[data-tone] img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-width: 3px;
+}
+.rich-text figure[data-tone="good"] img {
+  border-color: #10b981;
+}
+.rich-text figure[data-tone="bad"] img {
+  border-color: #f43f5e;
+}
+.rich-text figure[data-tone]::before {
+  content: attr(data-label);
+  display: block;
+  margin-bottom: 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+.rich-text figure[data-tone="good"]::before {
+  content: "✓ " attr(data-label);
+  color: #047857;
+}
+.rich-text figure[data-tone="bad"]::before {
+  content: "✗ " attr(data-label);
+  color: #be123c;
+}
+.rich-text-view figure img {
+  cursor: zoom-in;
+}

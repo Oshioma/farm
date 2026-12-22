@@ -12,7 +12,8 @@ import { useFarmRole } from "@/hooks/useFarmRole";
 import { useT, useLanguage } from "@/lib/i18n";
 import { LanguageToggle } from "@/components/LanguageToggle";
 import { useFormDraft, discardDraft } from "@/hooks/useFormDraft";
-import { RichTextEditor, richTextHtml, richTextPlain, richTextClass } from "@/app/farm/components/RichTextEditor";
+import { RichTextEditor, richTextPlain } from "@/app/farm/components/RichTextEditor";
+import { RichTextView } from "@/app/farm/components/RichTextView";
 
 function errMsg(err: unknown, fallback: string): string {
   if (err instanceof Error) return err.message;
@@ -88,6 +89,7 @@ export default function SystemsPage() {
   /* Both forms keep a draft that survives a refresh: new documents per farm, edits per document. */
   const [form, setForm, clearAddDraft] = useFormDraft(activeFarmId ? `systems-add:${activeFarmId}` : null, blankDocForm);
   const [saving, setSaving] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm, clearEditDraft] = useFormDraft(editingId ? `systems-edit:${editingId}` : null, blankDocForm);
@@ -438,10 +440,7 @@ export default function SystemsPage() {
         {/* Inline description display */}
         {isExpanded && hasDescription && (
           <div className="border-t border-zinc-100 bg-stone-50 p-5">
-            <div
-              className={`rounded-2xl bg-white border border-zinc-100 p-5 text-sm leading-relaxed ${richTextClass}`}
-              dangerouslySetInnerHTML={{ __html: richTextHtml(doc.description ?? "") }}
-            />
+            <RichTextView text={doc.description ?? ""} className="rounded-2xl bg-white border border-zinc-100 p-5 text-sm leading-relaxed" />
           </div>
         )}
       </div>
@@ -670,6 +669,8 @@ export default function SystemsPage() {
                 <label className="mb-2 block text-sm font-medium">{t("Description / SOP Content")}</label>
                 <RichTextEditor
                   key={editingId ?? "new"}
+                  farmId={activeFarmId}
+                  onUploadingChange={setUploadingPhoto}
                   value={editingId ? editForm.description : form.description}
                   onChange={(html) => editingId ? setEditForm((p) => ({ ...p, description: html })) : setForm((p) => ({ ...p, description: html }))}
                   placeholder={t("Write the SOP steps, instructions, or notes here… No Google Doc needed.")}
@@ -691,7 +692,7 @@ export default function SystemsPage() {
               <div className="flex gap-3">
                 <button
                   type="submit"
-                  disabled={saving || savingEditId !== null}
+                  disabled={saving || savingEditId !== null || uploadingPhoto}
                   className="rounded-2xl bg-zinc-900 px-5 py-3 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:opacity-60"
                 >
                   {saving || savingEditId ? t("Saving…") : editingId ? t("Save Changes") : t("Add document")}
