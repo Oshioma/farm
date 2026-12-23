@@ -7,6 +7,7 @@
 --
 -- The bucket stays public: photos still open from their web address for
 -- everybody (shop pages, SOPs), which does not go through these policies.
+-- Applied by hand on 2026-12-23, while the migrations workflow was broken.
 DROP POLICY IF EXISTS "Allow all storage access" ON storage.objects;
 
 DROP POLICY IF EXISTS "Farm members manage their farm photos" ON storage.objects;
