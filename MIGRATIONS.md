@@ -14,13 +14,13 @@ npx supabase migration new add_something_to_table   # creates the timestamped fi
 #   DROP POLICY IF EXISTS ...; CREATE POLICY ...;
 ```
 
-Commit it, open a PR, merge. The workflow runs `supabase db push` against the
+Commit it, open a PR, merge. The workflow runs `supabase db push --remote` against the
 hosted project. There is no rollback — undo a bad migration with a new one.
 
 ## Checking the remote without changing it
 
 Actions tab → **Database migrations** → *Run workflow* → mode **check**. It links
-the project and prints `supabase migration list`, so you can see which local
+the project and prints `supabase migration list --remote`, so you can see which local
 migrations the remote has recorded as applied and which a push would run.
 Nothing is written. Choose mode **apply** to push from there instead.
 
@@ -46,7 +46,7 @@ replays them. From a checkout on your machine:
 ```bash
 npx supabase login
 npx supabase link --project-ref <your-project-ref>
-npx supabase migration repair --status applied \
+npx supabase migration repair --remote --status applied \
   20260417211645 \
   20260417211646 \
   20260417211647 \
@@ -68,9 +68,9 @@ npx supabase migration repair --status applied \
   20260720215124 \
   20260728143226 \
   20260728145203
-npx supabase migration list    # local and remote should now line up
+npx supabase migration list --remote    # local and remote should now line up
 ```
 
 `20260821153055_add_crop_id_to_harvest_eta.sql` is deliberately left out of that
-list: it has not been applied yet, so leaving it pending lets `supabase db push`
+list: it has not been applied yet, so leaving it pending lets `supabase db push --remote`
 (or the workflow) apply it for you.
