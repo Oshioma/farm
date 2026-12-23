@@ -94,10 +94,12 @@ jobs:
           echo "ready=true" >> "$GITHUB_OUTPUT"
           echo "Configured."
 
+      # Pinned: a new major version once changed which database the commands
+      # below act on. Raise it on purpose, then run mode "check".
       - uses: supabase/setup-cli@v1
         if: steps.config.outputs.ready == 'true'
         with:
-          version: latest
+          version: 3.8.0
 
       - name: Link project
         if: steps.config.outputs.ready == 'true'
@@ -107,12 +109,14 @@ jobs:
       # with no remote version is one `db push` would run.
       - name: Show migration status
         if: steps.config.outputs.ready == 'true'
-        run: supabase migration list
+        run: supabase migration list --remote
 
       # A merge always applies; a manual run only when asked to.
+      # --remote: the CLI targets a local database by default. --yes: it will not
+      # change a hosted one without it.
       - name: Apply migrations
         if: steps.config.outputs.ready == 'true' && (github.event_name == 'push' || inputs.mode == 'apply')
-        run: supabase db push
+        run: supabase db push --remote --yes
 
       - name: Check-only notice
         if: steps.config.outputs.ready == 'true' && github.event_name == 'workflow_dispatch' && inputs.mode != 'apply'
